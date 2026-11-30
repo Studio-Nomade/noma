@@ -325,3 +325,11 @@ export function minutesPdfName(subject: string, draft: boolean) {
   const base = subject.replace(/[\\/:*?"<>|]+/g, "-").trim();
   return `${base}${draft ? " (borrador)" : ""}.pdf`;
 }
+
+/** Reunión interna: todos los invitados son del estudio. */
+export function isTeamMeeting(attendees: { email: string }[]) {
+  const emails = attendees.map((a) => a.email.toLowerCase()).filter(Boolean);
+  return (
+    emails.length > 0 && emails.every((e) => e.endsWith("@studionomade.cl"))
+  );
+}
