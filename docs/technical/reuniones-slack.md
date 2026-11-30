@@ -52,3 +52,16 @@ Requisitos:
   persona entra una vez a «Mis conexiones › Reconectar Google».
 
 Tabla: `studio_meetings` (migración 0071).
+
+## Reuniones agendadas por fuera del canal
+
+Un mensaje nuevo en el canal como `minuta de B&D - Equifax | Chao Deudas D2C`
+(también «toma la reunión …» o «procesa la reunión …») busca el evento en el
+calendario de operations@ (últimos 7 días y próximas 24 h), lo sigue en ese
+hilo y, si ya terminó, procesa las notas al tiro. Agregar «para Ana» deja el
+borrador de la minuta en el correo de esa persona; si no, en el de quien
+escribe. Solo sirve para reuniones que organiza operations@.
+
+El Google Doc de la minuta sigue el formato único del estudio (cabecera, ficha,
+plan de acción en tabla, acuerdos, temas, cifras, próxima reunión y cierre); el
+PDF adjunto sale de ese Doc.

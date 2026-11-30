@@ -35,6 +35,7 @@ import {
   exportDocPdf,
   fileIntoFolder,
   geminiNotesFromEvent,
+  listOpsEvents,
   readDocText,
   replaceDocHtml,
   searchGeminiNotes,
@@ -48,6 +49,11 @@ import {
   type StudioMinutes,
 } from "./minutes-format";
 import {
+  adoptQuery,
+  parseMeetingTitle,
+  requesterFromText,
+  stripForWhom,
+  titleMatchScore,
   formatSlot,
   isApproval,
   isCancel,
@@ -364,6 +370,11 @@ export async function handleMeetingsChannelMessage(
 
     if (!existing) {
       if (event.thread_ts) return; // conversación en un hilo ajeno
+      const adopt = adoptQuery(text);
+      if (adopt) {
+        await adoptExisting(event.channel, threadTs, adopt, email);
+        return;
+      }
       await newRequest(event.channel, threadTs, text, email);
       return;
     }
@@ -397,6 +408,118 @@ async function newRequest(
     .returning();
   if (!row) return;
   await say(row, proposalCard(row, p.pregunta));
+}
+
+/**
+ * Toma una reunión ya agendada en el calendario de operations@ (agendada por
+ * fuera del canal) y la sigue como cualquier otra: notas, minuta y borrador.
+ */
+async function adoptExisting(
+  channel: string,
+  threadTs: string,
+  rawQuery: string,
+  author: string,
+) {
+  const reply = (msg: string) =>
+    say({ slackChannelId: channel, slackThreadTs: threadTs }, msg);
+  const requester = requesterFromText(rawQuery, slackAgentEmails(), author);
+  const query = stripForWhom(rawQuery)
+    .replace(/\s+(de\s+)?(hoy|ayer)$/i, "")
+    .trim();
+  const now = Date.now();
+  const events = await listOpsEvents({
+    from: new Date(now - 7 * 86_400_000),
+    to: new Date(now + 86_400_000),
+  });
+  const ranked = events
+    .map((e) => ({ e, score: titleMatchScore(query, e.summary) }))
+    .filter((x) => x.score >= 0.6)
+    .sort(
+      (a, b) =>
+        b.score - a.score ||
+        Math.abs(a.e.start.getTime() - now) -
+          Math.abs(b.e.start.getTime() - now),
+    );
+  const hit = ranked[0]?.e;
+  if (!hit) {
+    await reply(
+      `No encontré «${query}» en el calendario de operations@ (últimos 7 días). Revisa que la haya organizado operations@ o escribe el título tal como está en Calendar.`,
+    );
+    return;
+  }
+  const [existing] = await db
+    .select({
+      id: studioMeetings.id,
+      slackThreadTs: studioMeetings.slackThreadTs,
+    })
+    .from(studioMeetings)
+    .where(eq(studioMeetings.calendarEventId, hit.id))
+    .limit(1);
+  if (existing) {
+    await reply(
+      "Esa reunión ya la estoy siguiendo en otro hilo de este canal.",
+    );
+    return;
+  }
+  const parts = parseMeetingTitle(hit.summary);
+  const area = normalizeArea(parts.area);
+  const opsMailbox = (process.env.NOMA_REQUESTS_MAILBOX ?? "").toLowerCase();
+  const attendees = hit.attendees.filter(
+    (a) => a.email !== opsMailbox && !a.email.startsWith("operations@"),
+  );
+  const [row] = await db
+    .insert(studioMeetings)
+    .values({
+      slackChannelId: channel,
+      slackThreadTs: threadTs,
+      requesterEmail: requester,
+      status: "agendada",
+      title: hit.summary,
+      area,
+      clientName: parts.client ?? "Studio Nomade",
+      meetingType: parts.type ?? hit.summary,
+      startsAt: hit.start,
+      durationMin: Math.max(
+        5,
+        Math.round((hit.end.getTime() - hit.start.getTime()) / 60_000),
+      ),
+      attendees,
+      organizerEmail: opsMailbox || null,
+      calendarEventId: hit.id,
+      calendarLink: hit.htmlLink,
+      meetLink: hit.meetLink,
+    })
+    .onConflictDoNothing()
+    .returning();
+  if (!row) return;
+  try {
+    const folder = await ensureMeetingFolder({
+      area,
+      client: row.clientName ?? "Studio Nomade",
+      type: row.meetingType ?? "Reunión",
+      startsAt: hit.start,
+    });
+    await setStatus(row.id, "agendada", { driveFolderId: folder.id });
+    row.driveFolderId = folder.id;
+  } catch (err) {
+    console.error("[meetings:adopt-folder]", err);
+  }
+  await reply(
+    [
+      `📌 *Tomé la reunión* · ${hit.summary} · ${formatSlot(hit.start, row.durationMin)}`,
+      `Invitados: ${attendees.map((a) => a.email).join(", ") || "—"}`,
+      `El borrador de la minuta quedará en el correo de ${requester}.`,
+    ].join("\n"),
+  );
+  if (hit.end.getTime() <= now) {
+    const r = await processMeeting(row, { force: true });
+    if (r !== "minuta") await say(row, notesMissingText(r));
+  } else {
+    await say(
+      row,
+      "Cuando termine, guardo las notas de Gemini en la carpeta y te dejo aquí el borrador de minuta (o escribe *procesar*).",
+    );
+  }
 }
 
 async function threadReply(m: StudioMeeting, text: string, author: string) {
@@ -729,6 +852,7 @@ async function processMeeting(
 
   const signer = await signerName(m.requesterEmail);
   const { html } = renderStudioMinutes({
+    ...docMeta(m),
     title: m.title,
     dateLabel: dateLabel(m),
     data,
@@ -761,6 +885,26 @@ async function processMeeting(
   return "minuta";
 }
 
+const AREA_LABEL: Record<string, string> = {
+  "B&D": "Branding & Design",
+  WD: "Web Design",
+  "A&D": "Architecture & Design",
+  "A&A": "Audiovisual & Animation",
+  CE: "Clínica de Emprendimientos",
+  SN: "Studio Nomade",
+};
+
+function docMeta(m: StudioMeeting) {
+  return {
+    client: m.clientName,
+    meetingType: m.meetingType,
+    areaLabel: m.area ? (AREA_LABEL[m.area] ?? m.area) : null,
+    folio: m.startsAt
+      ? `MINUTA · ${(m.clientName ?? "SN").slice(0, 3).toUpperCase()} · ${meetingFolderName(m.startsAt, "").slice(0, 8)}`
+      : "MINUTA",
+  };
+}
+
 async function signerName(email: string) {
   const [member] = await db
     .select({ name: teamMembers.name })
@@ -783,6 +927,7 @@ async function reviseMinutes(m: StudioMeeting, instruction: string) {
     timeoutMs: 90_000,
   });
   const { html } = renderStudioMinutes({
+    ...docMeta(m),
     title: m.title,
     dateLabel: dateLabel(m),
     data,
