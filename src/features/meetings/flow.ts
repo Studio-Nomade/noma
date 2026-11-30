@@ -65,6 +65,7 @@ import {
   isCancel,
   isProcessNow,
   isShowPdf,
+  notesBelongTo,
   isTeamMeeting,
   meetingFolderName,
   meetingsChannel,
@@ -706,6 +707,10 @@ async function threadReply(m: StudioMeeting, text: string, author: string) {
       return;
     }
     case "minuta_borrador": {
+      if (isProcessNow(text)) {
+        await redoMinutes(m);
+        return;
+      }
       if (isShowPdf(text)) {
         await shareDraftPdf(m);
         return;
@@ -915,11 +920,33 @@ async function findNotes(m: StudioMeeting) {
     sinceIso: new Date(m.startsAt.getTime() - 60 * 60_000).toISOString(),
     words: [m.clientName ?? "", ...(m.meetingType ?? "").split(/\s+/)],
   });
-  const wanted = m.title.toLowerCase().slice(0, 25);
-  const hit =
-    files.find((f) => f.name.toLowerCase().startsWith(wanted)) ??
-    files.find((f) => new Date(f.modifiedTime) >= (m.startsAt as Date));
+  // Solo las notas de ESTA reunión: Gemini las nombra «<título>: AAAA/MM/DD …».
+  // Nunca se toma «la más reciente»: con dos reuniones en paralelo eso mezcla
+  // las notas de una con la otra.
+  const hit = files.find((f) => notesBelongTo(f.name, m.title));
   return hit?.id ?? null;
+}
+
+/**
+ * «procesar» con la minuta ya hecha: se vuelve a buscar las notas de esta
+ * reunión y se rehace la minuta (p. ej. si se tomaron notas equivocadas).
+ */
+async function redoMinutes(m: StudioMeeting) {
+  const [row] = await db
+    .update(studioMeetings)
+    .set({
+      status: "agendada",
+      notesFileId: null,
+      minutes: null,
+      lastError: null,
+      updatedAt: new Date(),
+    })
+    .where(eq(studioMeetings.id, m.id))
+    .returning();
+  if (!row) return;
+  await say(row, "🔄 Rehago la minuta con las notas de esta reunión…");
+  const r = await processMeeting(row, { force: true });
+  if (r !== "minuta") await say(row, notesMissingText(r));
 }
 
 async function processMeeting(
