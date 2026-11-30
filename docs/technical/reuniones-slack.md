@@ -23,8 +23,12 @@ Un hilo del canal es una reunión. Solo las personas de `NOMA_SLACK_AGENT_EMAILS
    `procesar` en el hilo). Terminada la reunión, busca las notas de Gemini
    (adjuntas al evento o por título en el Drive de operations@), las mueve a la
    carpeta (o deja una copia si no puede moverlas), arma la minuta con Claude en
-   un Google Doc en la misma carpeta y publica el resumen en el hilo.
-5. **Aprobar la minuta.** Cualquier mensaje en el hilo ajusta la minuta (se
+   un Google Doc en la misma carpeta y publica el resumen en un **mensaje nuevo
+   del canal** que etiqueta a quien pidió la reunión (el hilo original solo
+   recibe un aviso). Desde ahí la conversación sigue en el hilo de ese mensaje.
+   Mover las notas y crear el Doc exige que operations@ haya autorizado el scope
+   `drive` en `/login?mailbox=requests`.
+5. **Aprobar la minuta.** Cualquier mensaje en el hilo de la minuta la ajusta (se
    reescribe el Doc). `aprobar` deja un **borrador** en el Gmail de quien pidió
    la reunión: externos en Para, equipo en Cc, asunto
    `Minuta | Cliente - Tipo - DD-MM-AAAA`, minuta en el cuerpo y el PDF adjunto.
@@ -35,12 +39,12 @@ muestran en Slack y nunca van al Doc ni al correo.
 
 ## Configuración
 
-| Variable | Para qué | Por defecto |
-|---|---|---|
-| `NOMA_SLACK_MEETINGS_CHANNEL` | ID del canal | #noma-reuniones |
-| `NOMA_MEETINGS_DRIVE_ID` | Unidad compartida Operations | Operations & Governance |
-| `NOMA_MEETINGS_ROOT_FOLDER` | Carpeta `05_Reuniones y Minutas` | la de 04_OPERATIONS |
-| `CRON_STUDIO_MEETINGS_ENABLED` | Enciende el cron | apagado |
+| Variable                       | Para qué                         | Por defecto             |
+| ------------------------------ | -------------------------------- | ----------------------- |
+| `NOMA_SLACK_MEETINGS_CHANNEL`  | ID del canal                     | #noma-reuniones         |
+| `NOMA_MEETINGS_DRIVE_ID`       | Unidad compartida Operations     | Operations & Governance |
+| `NOMA_MEETINGS_ROOT_FOLDER`    | Carpeta `05_Reuniones y Minutas` | la de 04_OPERATIONS     |
+| `CRON_STUDIO_MEETINGS_ENABLED` | Enciende el cron                 | apagado                 |
 
 Requisitos:
 

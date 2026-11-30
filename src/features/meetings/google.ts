@@ -1,6 +1,9 @@
 import "server-only";
 
-import { requestsMailboxAccessToken } from "@/features/email/inbox";
+import {
+  requestsMailboxAccessToken,
+  resetRequestsMailboxToken,
+} from "@/features/email/inbox";
 import {
   buildMimeMessage,
   encodeBase64Url,
@@ -27,7 +30,11 @@ const DRIVE = "https://www.googleapis.com/drive/v3/files";
 const DRIVE_UPLOAD = "https://www.googleapis.com/upload/drive/v3/files";
 const DOC_MIME = "application/vnd.google-apps.document";
 
-async function opsFetch(url: string, init: RequestInit = {}) {
+async function opsFetch(
+  url: string,
+  init: RequestInit = {},
+  retried = false,
+): Promise<Response> {
   const token = await requestsMailboxAccessToken();
   const res = await fetch(url, {
     ...init,
@@ -35,6 +42,20 @@ async function opsFetch(url: string, init: RequestInit = {}) {
     cache: "no-store",
     signal: AbortSignal.timeout(30_000),
   });
+  // Token vencido o con scopes viejos (la casilla reautorizó): uno nuevo.
+  if (!retried && (res.status === 401 || res.status === 403)) {
+    const body = await res
+      .clone()
+      .text()
+      .catch(() => "");
+    if (
+      res.status === 401 ||
+      /insufficient authentication scopes/i.test(body)
+    ) {
+      resetRequestsMailboxToken();
+      return opsFetch(url, init, true);
+    }
+  }
   if (!res.ok) {
     const detail = (await res.text().catch(() => "")).slice(0, 200);
     throw new Error(
