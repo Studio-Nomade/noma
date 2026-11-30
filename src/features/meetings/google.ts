@@ -297,6 +297,8 @@ export type OpsCalendarEvent = {
   attendees: { email: string; name?: string }[];
   meetLink: string | null;
   htmlLink: string | null;
+  /** operations@ es la organizadora. */
+  organizerSelf: boolean;
 };
 
 /** Eventos del calendario de operations@ en un rango (para tomar reuniones ya agendadas). */
@@ -331,6 +333,7 @@ export async function listOpsEvents(input: {
       }[];
       hangoutLink?: string;
       htmlLink?: string;
+      organizer?: { self?: boolean };
     }[];
   };
   return (json.items ?? [])
@@ -347,5 +350,39 @@ export async function listOpsEvents(input: {
         .map((a) => ({ email: a.email!.toLowerCase(), name: a.displayName })),
       meetLink: e.hangoutLink ?? null,
       htmlLink: e.htmlLink ?? null,
+      organizerSelf: Boolean(e.organizer?.self),
     }));
+}
+
+/** Envía un correo desde operations@ (minutas internas aprobadas en Slack). */
+export async function sendAsOps(input: {
+  from: { name: string | null; email: string };
+  to: string[];
+  cc: string[];
+  subject: string;
+  html: string;
+  text: string;
+  attachments?: OutgoingAttachment[];
+}): Promise<{ messageId: string }> {
+  const raw = buildMimeMessage({
+    from: input.from,
+    to: input.to,
+    cc: input.cc,
+    subject: input.subject,
+    html: input.html,
+    text: input.text,
+    messageId: generateMessageId("studionomade.cl"),
+    attachments: input.attachments,
+  });
+  const json = (await (
+    await opsFetch(
+      "https://gmail.googleapis.com/gmail/v1/users/me/messages/send",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ raw: encodeBase64Url(raw) }),
+      },
+    )
+  ).json()) as { id: string };
+  return { messageId: json.id };
 }

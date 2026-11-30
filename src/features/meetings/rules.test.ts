@@ -1,6 +1,7 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
 import {
+  isTeamMeeting,
   isAudioFile,
   isShowPdf,
   minutesPdfName,
@@ -140,4 +141,22 @@ test("pedir el PDF y su nombre", () => {
     minutesPdfName("Minuta | Equifax - Chao Deudas D2C - 30-11-2026", true),
     "Minuta - Equifax - Chao Deudas D2C - 30-11-2026 (borrador).pdf",
   );
+});
+
+test("reunión interna: todos los invitados del estudio", () => {
+  assert.equal(
+    isTeamMeeting([
+      { email: "ana@studionomade.cl" },
+      { email: "Javiera@studionomade.cl" },
+    ]),
+    true,
+  );
+  assert.equal(
+    isTeamMeeting([
+      { email: "ana@studionomade.cl" },
+      { email: "pablo.ahumada@equifax.com" },
+    ]),
+    false,
+  );
+  assert.equal(isTeamMeeting([]), false);
 });
