@@ -14,7 +14,10 @@ import { studioDay } from "@/features/assistant/config";
 import { operationsMailboxStatus } from "@/features/dev-tracking/meetings-queries";
 import { studioSenderFor } from "@/features/email/user-mailbox";
 import { createCalendarEvent } from "@/features/google/calendar";
-import { requestsMailboxAccessToken } from "@/features/email/inbox";
+import {
+  requestsMailbox,
+  requestsMailboxAccessToken,
+} from "@/features/email/inbox";
 import {
   getSlackUserEmail,
   lookupSlackUserByEmail,
@@ -38,6 +41,7 @@ import {
   listOpsEvents,
   readDocText,
   searchGeminiNotes,
+  sendAsOps,
   uploadPdfToFolder,
 } from "./google";
 import { transcribeSlackAudio } from "./audio";
@@ -61,6 +65,7 @@ import {
   isCancel,
   isProcessNow,
   isShowPdf,
+  isTeamMeeting,
   meetingFolderName,
   meetingsChannel,
   meetingTitle,
@@ -82,6 +87,9 @@ import {
  * 4. Ajustes por escrito o por audio en ese hilo → PDF nuevo.
  * 5. «aprobar» → borrador del correo con el PDF final en la casilla de quien la
  *    pidió; el PDF final queda también en la carpeta de la reunión.
+ * Reuniones internas (todos los invitados del estudio): el cron las toma solas
+ * si las organiza operations@, y al «aprobar» Noma envía la minuta desde
+ * operations@ a todos los asistentes.
  */
 
 export type MeetingsSlackEvent = {
@@ -541,7 +549,9 @@ async function adoptExisting(
     [
       `📌 *Tomé la reunión* · ${hit.summary} · ${formatSlot(hit.start, row.durationMin)}`,
       `Invitados: ${attendees.map((a) => a.email).join(", ") || "—"}`,
-      `El borrador de la minuta quedará en el correo de ${requester}.`,
+      isTeamMeeting(attendees)
+        ? "Reunión interna: cuando apruebes la minuta, la envío desde operations@ a todos los asistentes."
+        : `El borrador de la minuta quedará en el correo de ${requester}.`,
     ].join("\n"),
   );
   if (hit.end.getTime() <= now) {
@@ -895,10 +905,10 @@ async function processMeeting(
     minutes: data as unknown as Record<string, unknown>,
     lastError: null,
   });
-  const slackId = await lookupSlackUserByEmail(m.requesterEmail).catch(
-    () => null,
+  const team = isTeamMeeting(m.attendees);
+  const requesterSlack = await slackMentions(
+    team ? slackAgentEmails() : [m.requesterEmail],
   );
-  const requesterSlack = slackId ? `<@${slackId}>` : m.requesterEmail;
   // La minuta llega horas después del pedido: va en un mensaje nuevo del
   // canal, etiquetando a quien la pidió, con el PDF borrador en su hilo.
   const card = [
@@ -906,7 +916,9 @@ async function processMeeting(
     minutesSlackPreview(data),
     "",
     `Notas de Gemini ${filed.moved ? "movidas" : "copiadas"} a la <https://drive.google.com/drive/folders/${folder.id}|carpeta de la reunión>.`,
-    "Revisa el PDF en el hilo. Para ajustarla, escríbeme o mándame un audio en el hilo; cuando esté bien, responde *aprobar* y te dejo el correo con el PDF en tu Gmail.",
+    team
+      ? "Revisa el PDF en el hilo. Para ajustarla, escríbeme o mándame un audio en el hilo; cuando esté bien, responde *aprobar* y la envío desde operations@ a todos los asistentes."
+      : "Revisa el PDF en el hilo. Para ajustarla, escríbeme o mándame un audio en el hilo; cuando esté bien, responde *aprobar* y te dejo el correo con el PDF en tu Gmail.",
   ].join("\n");
   const posted = await postBotMessage({
     channel: m.slackChannelId,
@@ -1040,6 +1052,7 @@ async function reviseMinutes(m: StudioMeeting, instruction: string) {
 
 async function approveMinutes(m: StudioMeeting) {
   if (!m.minutes || !m.startsAt) return;
+  if (isTeamMeeting(m.attendees)) return sendTeamMinutes(m);
   const sender = await studioSenderFor(m.requesterEmail);
   if (!sender) {
     await say(
@@ -1121,10 +1134,138 @@ async function approveMinutes(m: StudioMeeting) {
   }
 }
 
+/** Menciones de Slack para una lista de correos (el correo si no hay usuario). */
+async function slackMentions(emails: string[]) {
+  const ids = await Promise.all(
+    emails.map(async (email) => {
+      const id = await lookupSlackUserByEmail(email).catch(() => null);
+      return id ? `<@${id}>` : email;
+    }),
+  );
+  return ids.join(" ");
+}
+
+/** Minuta interna aprobada → se envía desde operations@ a todos los asistentes. */
+async function sendTeamMinutes(m: StudioMeeting) {
+  if (!m.minutes || !m.startsAt) return;
+  if (m.status === "minuta_aprobada" && m.gmailDraftId) {
+    await say(m, "Esta minuta ya se envió a todos los asistentes.");
+    return;
+  }
+  const ops = requestsMailbox();
+  if (!ops) {
+    await say(m, "Falta configurar la casilla de operaciones para enviar.");
+    return;
+  }
+  const data = m.minutes as unknown as StudioMinutes;
+  const subject = subjectOf(m);
+  const to = uniqueEmails(m.attendees.map((a) => a.email)).filter(
+    (e) => e !== ops,
+  );
+  const { html, text } = renderMinutesEmail({
+    client: m.clientName ?? "Studio Nomade",
+    title: m.title,
+    dateLabel: m.startsAt.toLocaleDateString("es-CL", {
+      timeZone: "America/Santiago",
+    }),
+    data,
+    signature: "Operaciones · Studio Nomade",
+    senderEmail: ops,
+    greetingNames: [],
+  });
+  const pdf = await minutesPdf(m, data);
+  const pdfName = minutesPdfName(subject, false);
+  const sent = await sendAsOps({
+    from: { name: "Operaciones · Studio Nomade", email: ops },
+    to,
+    cc: [],
+    subject,
+    html,
+    text,
+    attachments: [
+      { filename: pdfName, mimeType: "application/pdf", content: pdf },
+    ],
+  });
+  // gmail_draft_id guarda el id del mensaje enviado (evita un segundo envío).
+  await setStatus(m.id, "minuta_aprobada", { gmailDraftId: sent.messageId });
+  if (m.driveFolderId) {
+    await uploadPdfToFolder({
+      folderId: m.driveFolderId,
+      name: pdfName,
+      content: pdf,
+    }).catch((err) => console.error("[meetings:pdf-drive]", err));
+  }
+  await say(
+    m,
+    [
+      `✅ *Minuta enviada desde ${ops}* a ${to.join(", ")}.`,
+      `Asunto: ${subject} · PDF adjunto.`,
+    ].join("\n"),
+  );
+}
+
+/**
+ * Reuniones internas que organiza operations@ (p. ej. la planificación de los
+ * lunes): el cron las toma solas, sin pedido en el canal.
+ */
+async function adoptTeamMeetings() {
+  const ops = requestsMailbox();
+  if (!ops) return 0;
+  const now = Date.now();
+  const events = await listOpsEvents({
+    from: new Date(now - 2 * 86_400_000),
+    to: new Date(now),
+  });
+  let adopted = 0;
+  for (const e of events) {
+    if (!e.organizerSelf || e.end.getTime() > now) continue;
+    const attendees = e.attendees.filter((a) => a.email !== ops);
+    if (attendees.length < 2 || !isTeamMeeting(attendees)) continue;
+    const [tracked] = await db
+      .select({ id: studioMeetings.id })
+      .from(studioMeetings)
+      .where(eq(studioMeetings.calendarEventId, e.id))
+      .limit(1);
+    if (tracked) continue;
+    const parts = parseMeetingTitle(e.summary);
+    const [row] = await db
+      .insert(studioMeetings)
+      .values({
+        slackChannelId: meetingsChannel(),
+        // Sin hilo propio: la minuta abre un mensaje nuevo en el canal.
+        slackThreadTs: `auto:${e.id}`,
+        requesterEmail: ops,
+        status: "agendada",
+        title: e.summary,
+        area: "SN",
+        clientName: "Studio Nomade",
+        meetingType:
+          parts.type ?? e.summary.replace(/^studio nomade\s*\|\s*/i, ""),
+        startsAt: e.start,
+        durationMin: Math.max(
+          5,
+          Math.round((e.end.getTime() - e.start.getTime()) / 60_000),
+        ),
+        attendees,
+        organizerEmail: ops,
+        calendarEventId: e.id,
+        calendarLink: e.htmlLink,
+        meetLink: e.meetLink,
+      })
+      .onConflictDoNothing()
+      .returning({ id: studioMeetings.id });
+    if (row) adopted++;
+  }
+  return adopted;
+}
+
 // ── Cron ───────────────────────────────────────────────────────
 
 /** Reuniones agendadas que terminaron → notas a la carpeta y minuta. */
 export async function runStudioMeetingsCycle(opts: { deadline: number }) {
+  await adoptTeamMeetings().catch((err) =>
+    console.error("[meetings:adopt-team]", err),
+  );
   const since = new Date(Date.now() - LOOKBACK_DAYS * 86_400_000);
   const rows = await db
     .select()

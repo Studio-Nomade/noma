@@ -38,6 +38,13 @@ Un hilo del canal es una reunión. Solo las personas de `NOMA_SLACK_AGENT_EMAILS
    cuerpo y el PDF final adjunto. El PDF final queda también en la carpeta de la
    reunión. Nada se envía solo.
 
+**Reuniones internas** (todos los invitados son `@studionomade.cl`, p. ej.
+«Studio Nomade | Planning Semanal» de los lunes): si las organiza operations@,
+el cron las toma solas al terminar, sin pedido en el canal. La minuta llega como
+mensaje nuevo que etiqueta a Sebastián y Ana; al `aprobar`, Noma la **envía
+desde operations@ a todos los asistentes** (no deja borrador) con el PDF
+adjunto, y una sola vez.
+
 Las notas internas de la minuta (observaciones sobre personas, riesgos) se
 muestran en Slack y nunca van al PDF ni al correo.
 
