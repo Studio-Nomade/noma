@@ -344,3 +344,17 @@ export function isTeamMeeting(attendees: { email: string }[]) {
     emails.length > 0 && emails.every((e) => e.endsWith("@studionomade.cl"))
   );
 }
+
+/**
+ * ¿Las notas de Gemini son de esta reunión? Gemini las titula
+ * «<título del evento>: AAAA/MM/DD HH:MM GMT… - Notas de Gemini».
+ */
+export function notesBelongTo(notesName: string, meetingTitle: string) {
+  const title = fold(meetingTitle);
+  if (!title) return false;
+  // Tras el título viene la fecha (AAAA): evita que «Revisión» calce con
+  // «Revisión de alarmas …» de otra reunión.
+  return new RegExp(
+    `^${title.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} \\d{4}\\b`,
+  ).test(fold(notesName));
+}
