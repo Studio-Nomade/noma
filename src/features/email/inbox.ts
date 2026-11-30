@@ -51,6 +51,14 @@ export async function requestsMailboxAccessToken(): Promise<string> {
   return mailboxAccessToken();
 }
 
+/**
+ * Olvida el access token en memoria. Tras reautorizar la casilla (scopes
+ * nuevos) el token cacheado sigue con los scopes viejos hasta 45 min.
+ */
+export function resetRequestsMailboxToken() {
+  tokenCache = null;
+}
+
 async function mailboxAccessToken(): Promise<string> {
   if (tokenCache && tokenCache.expiresAt > Date.now()) return tokenCache.token;
   const mailbox = requestsMailbox();
