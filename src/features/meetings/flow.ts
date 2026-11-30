@@ -105,6 +105,13 @@ async function claim(eventId: string, channel: string) {
   return rows.length > 0;
 }
 
+function isDriveScopeError(error: unknown) {
+  const msg = error instanceof Error ? error.message : String(error);
+  return (
+    /drive\/v3/.test(msg) && /insufficient authentication scopes/i.test(msg)
+  );
+}
+
 function toMrkdwn(text: string) {
   return text.replace(/\*\*(.+?)\*\*/g, "*$1*");
 }
@@ -382,7 +389,9 @@ export async function handleMeetingsChannelMessage(
   } catch (error) {
     console.error("[meetings:slack]", error);
     await reply(
-      "Tuve un problema con eso. Inténtalo de nuevo en un minuto.",
+      isDriveScopeError(error)
+        ? "No pude guardar en Drive: operations@ tiene que volver a autorizar a Noma en noma.studionomade.cl/login?mailbox=requests (con Drive marcado). Después escribe *procesar* en este hilo."
+        : "Tuve un problema con eso. Inténtalo de nuevo en un minuto.",
     ).catch(() => undefined);
   }
 }
@@ -872,16 +881,28 @@ async function processMeeting(
     () => null,
   );
   const requesterSlack = slackId ? `<@${slackId}>` : m.requesterEmail;
+  // La minuta llega horas después del pedido: va en un mensaje nuevo del
+  // canal, etiquetando a quien la pidió, y la conversación sigue en su hilo.
+  const card = [
+    `${requesterSlack} 📝 *Borrador de minuta · ${m.title}*`,
+    minutesSlackPreview(data),
+    "",
+    `<${doc.url}|Abrir la minuta en Drive> · ${filed.moved ? "notas de Gemini movidas" : "copia de las notas de Gemini"} a la carpeta de la reunión.`,
+    "Responde *aprobar* en este hilo y te dejo el correo listo en tu Gmail (PDF adjunto), o dime qué ajustar.",
+  ].join("\n");
+  const posted = await postBotMessage({
+    channel: m.slackChannelId,
+    text: `Borrador de minuta · ${m.title}`.slice(0, 300),
+    mrkdwn: toMrkdwn(card),
+  });
+  await db
+    .update(studioMeetings)
+    .set({ slackThreadTs: posted.ts, updatedAt: new Date() })
+    .where(eq(studioMeetings.id, m.id));
   await say(
     m,
-    [
-      `📝 *Borrador de minuta · ${m.title}*`,
-      minutesSlackPreview(data),
-      "",
-      `<${doc.url}|Abrir la minuta en Drive> · ${filed.moved ? "notas de Gemini movidas" : "copia de las notas de Gemini"} a la carpeta de la reunión.`,
-      `${requesterSlack}: responde *aprobar* y te dejo el correo listo en tu Gmail (PDF adjunto), o dime qué ajustar.`,
-    ].join("\n"),
-  );
+    "📝 La minuta está lista: la seguimos en un mensaje nuevo del canal.",
+  ).catch(() => undefined);
   return "minuta";
 }
 
