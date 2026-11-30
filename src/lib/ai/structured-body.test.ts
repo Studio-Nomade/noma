@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { z } from "zod";
 import {
   anthropicStructuredBody,
+  outputJsonSchema,
   parseStructuredMessage,
   usageFromMessage,
 } from "./structured-body";
@@ -132,4 +133,16 @@ test("claudeStructuredBody marca con caché solo los bloques indicados", async (
   });
   assert.equal(body.output_config.effort, "medium");
   assert.equal("tool_choice" in body, false);
+});
+
+test("el schema para Claude no lleva límites numéricos (.int() de Zod)", () => {
+  const json = outputJsonSchema(
+    z.object({
+      minutos: z.number().int(),
+      lista: z.array(z.object({ n: z.number().int().min(1).max(9) })),
+    }),
+  );
+  const text = JSON.stringify(json);
+  assert.equal(/minimum|maximum/.test(text), false);
+  assert.match(text, /"type":"integer"/);
 });

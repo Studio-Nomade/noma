@@ -163,7 +163,9 @@ const proposalSchema = z.object({
     .string()
     .nullable()
     .describe("HH:MM 24 h, hora de Chile; null si no se dijo"),
-  duracion_min: z.number().int().describe("Por defecto 30"),
+  // Sin .int(): Zod lo traduce a un entero con minimum/maximum y la salida
+  // estructurada de Claude rechaza esos límites. Se redondea al aplicarlo.
+  duracion_min: z.number().describe("Minutos, entero. Por defecto 30"),
   asistentes: z
     .array(
       z.object({ nombre: z.string().nullable(), email: z.string().nullable() }),
@@ -305,7 +307,7 @@ async function applyProposal(
     startsAt: startsAt && !Number.isNaN(startsAt.getTime()) ? startsAt : null,
     durationMin:
       p.duracion_min > 0 && p.duracion_min <= 480
-        ? p.duracion_min
+        ? Math.round(p.duracion_min)
         : (m?.durationMin ?? 30),
     attendees: [...attendees.values()],
     unresolved,
@@ -350,6 +352,32 @@ function proposalCard(
 
 // ── Mensajes del canal ─────────────────────────────────────────
 
+/**
+ * «invita a @Ana» llega como `<@U…>`: se cambia por su correo para que la
+ * propuesta la sume (la mención a Noma se descarta). Los `mailto:` quedan
+ * como el correo.
+ */
+async function resolveMentions(text: string) {
+  const ids = [
+    ...new Set(
+      [...text.matchAll(/<@([A-Z0-9]+)(?:\|[^>]*)?>/g)].map((m) => m[1]),
+    ),
+  ];
+  const emails = new Map<string, string>();
+  await Promise.all(
+    ids.map(async (id) => {
+      const email = await getSlackUserEmail(id).catch(() => null);
+      if (email) emails.set(id, email);
+    }),
+  );
+  return text
+    .replace(
+      /<@([A-Z0-9]+)(?:\|[^>]*)?>/g,
+      (_, id: string) => emails.get(id) ?? "",
+    )
+    .replace(/<mailto:([^|>]+)(?:\|[^>]*)?>/g, "$1");
+}
+
 export async function handleMeetingsChannelMessage(
   event: MeetingsSlackEvent,
   eventId: string,
@@ -361,7 +389,7 @@ export async function handleMeetingsChannelMessage(
   const threadTs = event.thread_ts ?? event.ts;
   const reply = (msg: string) =>
     say({ slackChannelId: event.channel, slackThreadTs: threadTs }, msg);
-  let text = cleanSlackText(event.text ?? "");
+  let text = cleanSlackText(await resolveMentions(event.text ?? ""));
   const audio = (event.files ?? []).find((f) => isAudioFile(f));
   if (audio) {
     const heard = await transcribeSlackAudio(audio).catch((err) => {
