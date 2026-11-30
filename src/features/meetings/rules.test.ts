@@ -1,6 +1,7 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
 import {
+  notesBelongTo,
   isTeamMeeting,
   isAudioFile,
   isShowPdf,
@@ -171,4 +172,23 @@ test("reunión interna: todos los invitados del estudio", () => {
     false,
   );
   assert.equal(isTeamMeeting([]), false);
+});
+
+test("notas de Gemini: solo las de la misma reunión", () => {
+  const hidro =
+    "WD - Hidrocinco | AppsCinco | Revisión de alarmas de Telemetría";
+  assert.equal(
+    notesBelongTo(
+      "WD - Hidrocinco | AppsCinco | Revisión de alarmas de Telemetría: 2026/11/30 16:01 GMT-03:00 - Notas de Gemini",
+      hidro,
+    ),
+    true,
+  );
+  assert.equal(
+    notesBelongTo(
+      "B&D - Boden | Revisión Campañas Email Marketing: 2026/11/30 16:30 GMT-03:00 - Notas de Gemini",
+      hidro,
+    ),
+    false,
+  );
 });
