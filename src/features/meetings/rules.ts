@@ -226,12 +226,23 @@ export function minutesSubject(input: {
  * del canal). Devuelve el texto para buscar el evento, o null.
  */
 export function adoptQuery(text: string): string | null {
-  const m = text
-    .trim()
-    .match(
-      /^(?:hazme\s+la\s+|arma\s+la\s+|haz\s+la\s+)?(?:minuta|toma|tomar|importa|importar|procesa|procesar)\s+(?:de\s+|la\s+)?(?:la\s+)?(?:reuni[oó]n\s+)?(?:de\s+)?(.+)$/i,
+  const t = text.trim();
+  // Un pedido para agendar nunca es «tomar» una reunión existente.
+  if (/^(agenda|agendar|agendemos|programa|coordina)\b/i.test(fold(t))) {
+    return null;
+  }
+  // «minuta de …» en cualquier parte («Dame la minuta de la reunión con …»),
+  // o «toma / importa / procesa la reunión …» al inicio.
+  const m =
+    t.match(/\bminuta\s+(.+)$/i) ??
+    t.match(
+      /^(?:toma|tomar|importa|importar|procesa|procesar)\s+(?:la\s+)?(?:reuni[oó]n\s+)?(.+)$/i,
     );
-  const q = m?.[1]?.replace(/[«»"“”]/g, "").trim();
+  const q = m?.[1]
+    ?.replace(/[«»"“”]/g, "")
+    .replace(/^(?:(?:de|del|la|el|con|sobre|reuni[oó]n|meeting)\s+)+/i, "")
+    .replace(/[.!?¿¡]+$/, "")
+    .trim();
   return q && q.length >= 4 ? q : null;
 }
 
