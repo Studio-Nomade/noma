@@ -77,3 +77,40 @@ test("minuta: externos en Para, equipo en Cc, sin quien envía ni operations@", 
     "Minuta | Equifax - Chao Deudas D2C - 30-11-2026",
   );
 });
+
+test("tomar reunión ya agendada: pedido, coincidencia y destinatario", async () => {
+  const {
+    adoptQuery,
+    titleMatchScore,
+    requesterFromText,
+    stripForWhom,
+    parseMeetingTitle,
+  } = await import("./rules");
+  assert.equal(
+    adoptQuery("minuta de B&D - Equifax | Chao Deudas D2C para Ana"),
+    "B&D - Equifax | Chao Deudas D2C para Ana",
+  );
+  assert.equal(
+    adoptQuery("Toma la reunión Chao Deudas de hoy"),
+    "Chao Deudas de hoy",
+  );
+  assert.equal(adoptQuery("Agenda con Equifax el lunes a las 11"), null);
+  assert.equal(stripForWhom("Chao Deudas D2C para Ana"), "Chao Deudas D2C");
+  assert.equal(
+    requesterFromText(
+      "minuta de Chao Deudas para Ana",
+      ["sebastian@studionomade.cl", "ana@studionomade.cl"],
+      "sebastian@studionomade.cl",
+    ),
+    "ana@studionomade.cl",
+  );
+  assert.ok(
+    titleMatchScore("Chao Deudas D2C", "B&D - Equifax | Chao Deudas D2C") === 1,
+  );
+  assert.ok(titleMatchScore("chao deudas", "WD - AppsCinco | Revisión") === 0);
+  assert.deepEqual(parseMeetingTitle("B&D - Equifax | Chao Deudas D2C"), {
+    area: "B&D",
+    client: "Equifax",
+    type: "Chao Deudas D2C",
+  });
+});

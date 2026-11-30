@@ -219,3 +219,64 @@ export function minutesSubject(input: {
       : input.title;
   return `Minuta | ${what} - ${date}`;
 }
+
+/**
+ * «minuta de B&D - Equifax | Chao Deudas D2C», «toma la reunión …»,
+ * «procesa la reunión …»: pedir la minuta de una reunión ya agendada (fuera
+ * del canal). Devuelve el texto para buscar el evento, o null.
+ */
+export function adoptQuery(text: string): string | null {
+  const m = text
+    .trim()
+    .match(
+      /^(?:hazme\s+la\s+|arma\s+la\s+|haz\s+la\s+)?(?:minuta|toma|tomar|importa|importar|procesa|procesar)\s+(?:de\s+|la\s+)?(?:la\s+)?(?:reuni[oó]n\s+)?(?:de\s+)?(.+)$/i,
+    );
+  const q = m?.[1]?.replace(/[«»"“”]/g, "").trim();
+  return q && q.length >= 4 ? q : null;
+}
+
+/** Puntaje de coincidencia entre lo pedido y el título del evento (0–1). */
+export function titleMatchScore(query: string, title: string): number {
+  const words = (s: string) =>
+    fold(s)
+      .split(" ")
+      .filter(
+        (w) =>
+          w.length > 2 &&
+          !["para", "con", "hoy", "del", "las", "los"].includes(w),
+      );
+  const q = words(query);
+  const t = new Set(words(title));
+  if (!q.length) return 0;
+  return q.filter((w) => t.has(w)).length / q.length;
+}
+
+/** «… para Ana»: a quién va el borrador de la minuta (si lo dice el mensaje). */
+export function requesterFromText(
+  text: string,
+  allowed: string[],
+  fallback: string,
+): string {
+  const t = ` ${fold(text)} `;
+  const hit = allowed.find((email) => {
+    const local = fold(email.split("@")[0] ?? "");
+    return local.length > 2 && t.includes(` para ${local} `);
+  });
+  return hit ?? fallback;
+}
+
+/** Quita «para Ana» del texto de búsqueda. */
+export function stripForWhom(text: string): string {
+  return text.replace(/\s+para\s+\S+\s*$/i, "").trim();
+}
+
+/** «ÁREA - Cliente | Tipo» → partes (si el título sigue la convención). */
+export function parseMeetingTitle(title: string): {
+  area: string | null;
+  client: string | null;
+  type: string | null;
+} {
+  const m = title.match(/^\s*([A-Z&+]{1,8})\s*-\s*([^|]+?)\s*\|\s*(.+?)\s*$/);
+  if (!m) return { area: null, client: null, type: null };
+  return { area: m[1].split("+")[0], client: m[2], type: m[3] };
+}
