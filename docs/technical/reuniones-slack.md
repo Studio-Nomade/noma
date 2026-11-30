@@ -50,12 +50,14 @@ muestran en Slack y nunca van al PDF ni al correo.
 
 ## Configuración
 
-| Variable                       | Para qué                         | Por defecto             |
-| ------------------------------ | -------------------------------- | ----------------------- |
-| `NOMA_SLACK_MEETINGS_CHANNEL`  | ID del canal                     | #noma-reuniones         |
-| `NOMA_MEETINGS_DRIVE_ID`       | Unidad compartida Operations     | Operations & Governance |
-| `NOMA_MEETINGS_ROOT_FOLDER`    | Carpeta `05_Reuniones y Minutas` | la de 04_OPERATIONS     |
-| `CRON_STUDIO_MEETINGS_ENABLED` | Enciende el cron                 | apagado                 |
+| Variable                       | Para qué                                      | Por defecto                 |
+| ------------------------------ | --------------------------------------------- | --------------------------- |
+| `NOMA_SLACK_MEETINGS_CHANNEL`  | ID del canal                                  | #noma-reuniones             |
+| `NOMA_MEETINGS_DRIVE_ID`       | Unidad compartida Operations                  | Operations & Governance     |
+| `NOMA_MEETINGS_ROOT_FOLDER`    | Carpeta `05_Reuniones y Minutas`              | la de 04_OPERATIONS         |
+| `CRON_STUDIO_MEETINGS_ENABLED` | Enciende el cron                              | apagado                     |
+| `OPENAI_API_KEY`               | Transcribir audios sin transcripción de Slack | sin clave: se pide escribir |
+| `MEETINGS_TRANSCRIBE_MODEL`    | Modelo de transcripción                       | gpt-4o-transcribe           |
 
 Requisitos:
 
