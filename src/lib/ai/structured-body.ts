@@ -8,12 +8,37 @@ import type { GenerateStructuredInput } from "./provider";
 
 export const DEFAULT_REQUESTS_ANTHROPIC_MODEL = "claude-sonnet-5-5";
 
+const UNSUPPORTED_NUMBER_KEYS = [
+  "minimum",
+  "maximum",
+  "exclusiveMinimum",
+  "exclusiveMaximum",
+  "multipleOf",
+];
+
+/**
+ * Quita los límites numéricos: la salida estructurada de Claude los rechaza
+ * («For 'integer' type, properties maximum, minimum are not supported») y Zod
+ * los agrega solo con `.int()`. La validación con Zod de la respuesta sigue.
+ */
+function stripNumberBounds(node: unknown): unknown {
+  if (Array.isArray(node)) return node.map(stripNumberBounds);
+  if (!node || typeof node !== "object") return node;
+  const out: Record<string, unknown> = {};
+  const obj = node as Record<string, unknown>;
+  const numeric = obj.type === "integer" || obj.type === "number";
+  for (const [key, value] of Object.entries(obj)) {
+    if (numeric && UNSUPPORTED_NUMBER_KEYS.includes(key)) continue;
+    out[key] = stripNumberBounds(value);
+  }
+  return out;
+}
+
 /** JSON Schema para `output_config.format` (objeto, sin `$schema`). */
 export function outputJsonSchema(schema: z.ZodType) {
-  const json = z.toJSONSchema(schema, { target: "draft-7" }) as Record<
-    string,
-    unknown
-  >;
+  const json = stripNumberBounds(
+    z.toJSONSchema(schema, { target: "draft-7" }),
+  ) as Record<string, unknown>;
   delete json.$schema;
   return json;
 }
