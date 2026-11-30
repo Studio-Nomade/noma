@@ -489,17 +489,12 @@ async function adoptExisting(
     return;
   }
   const [existing] = await db
-    .select({
-      id: studioMeetings.id,
-      slackThreadTs: studioMeetings.slackThreadTs,
-    })
+    .select()
     .from(studioMeetings)
     .where(eq(studioMeetings.calendarEventId, hit.id))
     .limit(1);
   if (existing) {
-    await reply(
-      "Esa reunión ya la estoy siguiendo en otro hilo de este canal.",
-    );
+    await resumeInThread(existing, channel, threadTs, requester);
     return;
   }
   const parts = parseMeetingTitle(hit.summary);
@@ -562,6 +557,53 @@ async function adoptExisting(
       row,
       "Cuando termine, guardo las notas de Gemini en la carpeta y te dejo aquí el borrador de minuta (o escribe *procesar*).",
     );
+  }
+}
+
+/**
+ * La reunión ya se seguía en otro hilo (p. ej. se borraron los mensajes): se
+ * retoma en este hilo, con la minuta y su PDF si ya existían.
+ */
+async function resumeInThread(
+  m: StudioMeeting,
+  channel: string,
+  threadTs: string,
+  requester: string,
+) {
+  const [row] = await db
+    .update(studioMeetings)
+    .set({
+      slackChannelId: channel,
+      slackThreadTs: threadTs,
+      requesterEmail: m.status === "agendada" ? requester : m.requesterEmail,
+      updatedAt: new Date(),
+    })
+    .where(eq(studioMeetings.id, m.id))
+    .returning();
+  if (!row) return;
+  if (row.minutes && row.status !== "cancelada") {
+    const data = row.minutes as unknown as StudioMinutes;
+    await say(
+      row,
+      [
+        `📌 *Retomo la minuta aquí* · ${row.title}`,
+        minutesSlackPreview(data),
+        "",
+        row.status === "minuta_aprobada"
+          ? "Ya estaba aprobada. Si quieres ajustarla, dime qué cambiar."
+          : "Revisa el PDF; para ajustarla, escríbeme o mándame un audio en este hilo. Cuando esté bien, responde *aprobar*.",
+      ].join("\n"),
+    );
+    await sharePdf(row, data, row.status !== "minuta_aprobada");
+    return;
+  }
+  await say(
+    row,
+    `📌 *Retomo la reunión aquí* · ${row.title} · ${row.startsAt ? formatSlot(row.startsAt, row.durationMin) : ""}`,
+  );
+  if (row.status === "agendada") {
+    const r = await processMeeting(row, { force: true });
+    if (r !== "minuta") await say(row, notesMissingText(r));
   }
 }
 
