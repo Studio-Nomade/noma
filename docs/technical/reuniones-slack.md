@@ -22,20 +22,24 @@ Un hilo del canal es una reunión. Solo las personas de `NOMA_SLACK_AGENT_EMAILS
 4. **Notas y minuta** (cron `studio-meetings`, cada 15 min en horario hábil, o
    `procesar` en el hilo). Terminada la reunión, busca las notas de Gemini
    (adjuntas al evento o por título en el Drive de operations@), las mueve a la
-   carpeta (o deja una copia si no puede moverlas), arma la minuta con Claude en
-   un Google Doc en la misma carpeta y publica el resumen en un **mensaje nuevo
-   del canal** que etiqueta a quien pidió la reunión (el hilo original solo
-   recibe un aviso). Desde ahí la conversación sigue en el hilo de ese mensaje.
-   Mover las notas y crear el Doc exige que operations@ haya autorizado el scope
-   `drive` en `/login?mailbox=requests`.
-5. **Aprobar la minuta.** Cualquier mensaje en el hilo de la minuta la ajusta (se
-   reescribe el Doc). `aprobar` deja un **borrador** en el Gmail de quien pidió
-   la reunión: externos en Para, equipo en Cc, asunto
-   `Minuta | Cliente - Tipo - DD-MM-AAAA`, minuta en el cuerpo y el PDF adjunto.
-   Nada se envía solo.
+   carpeta (o deja una copia si no puede moverlas) y arma la minuta con Claude.
+   La publica en un **mensaje nuevo del canal** que etiqueta a quien pidió la
+   reunión, con el **PDF borrador** en su hilo (el hilo original solo recibe un
+   aviso). No se crea ningún Google Doc: el PDF se genera con
+   `@react-pdf/renderer` (`minutes-pdf.tsx`) en el formato único del estudio.
+5. **Ajustes.** En el hilo de la minuta, cualquier mensaje escrito o **audio**
+   la ajusta y Noma sube un PDF nuevo. Los audios usan la transcripción de
+   Slack; si no está disponible, se transcriben con OpenAI (`OPENAI_API_KEY`,
+   modelo `MEETINGS_TRANSCRIBE_MODEL`, por defecto `gpt-4o-transcribe`). `pdf`
+   vuelve a subir el PDF actual.
+6. **Aprobar.** `aprobar` deja un **borrador** en el Gmail de quien pidió la
+   reunión: externos en Para, equipo en Cc, asunto
+   `Minuta | Cliente - Tipo - DD-MM-AAAA`, resumen con el plan de acción en el
+   cuerpo y el PDF final adjunto. El PDF final queda también en la carpeta de la
+   reunión. Nada se envía solo.
 
 Las notas internas de la minuta (observaciones sobre personas, riesgos) se
-muestran en Slack y nunca van al Doc ni al correo.
+muestran en Slack y nunca van al PDF ni al correo.
 
 ## Configuración
 
@@ -48,8 +52,9 @@ muestran en Slack y nunca van al Doc ni al correo.
 
 Requisitos:
 
-- La app Noma está en el canal (evento `message.groups`, permiso
-  `groups:history`).
+- La app Noma está en el canal (evento `message.groups`, permisos
+  `groups:history`, `files:write` para subir el PDF y `files:read` para leer
+  los audios).
 - operations@ entró a `/login?mailbox=requests` (scope `drive`) y es
   Administradora de contenido de la unidad Operations.
 - Quien aprueba minutas tiene el scope `gmail.compose`: tras este cambio, cada
@@ -66,6 +71,6 @@ hilo y, si ya terminó, procesa las notas al tiro. Agregar «para Ana» deja el
 borrador de la minuta en el correo de esa persona; si no, en el de quien
 escribe. Solo sirve para reuniones que organiza operations@.
 
-El Google Doc de la minuta sigue el formato único del estudio (cabecera, ficha,
-plan de acción en tabla, acuerdos, temas, cifras, próxima reunión y cierre); el
-PDF adjunto sale de ese Doc.
+El PDF sigue el formato único del estudio: cabecera con folio, ficha (fecha,
+horario, modalidad), asistentes por empresa, resumen, plan de acción en tabla,
+acuerdos, temas, cifras, próximos pasos, próxima reunión y cierre.

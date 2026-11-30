@@ -133,68 +133,39 @@ export async function fileIntoFolder(
   }
 }
 
-function multipart(meta: unknown, html: string) {
-  const boundary = `noma_doc_${Date.now().toString(36)}`;
-  const body = [
-    `--${boundary}`,
-    "Content-Type: application/json; charset=UTF-8",
-    "",
-    JSON.stringify(meta),
-    `--${boundary}`,
-    "Content-Type: text/html; charset=UTF-8",
-    "",
-    html,
-    `--${boundary}--`,
-    "",
-  ].join("\r\n");
-  return { boundary, body };
-}
-
-/** Google Doc nuevo (convertido desde HTML) en la carpeta. */
-export async function createDocFromHtml(input: {
+/** Sube un PDF a la carpeta de la reunión (minuta final). */
+export async function uploadPdfToFolder(input: {
   folderId: string;
   name: string;
-  html: string;
-}): Promise<{ id: string; url: string }> {
-  const { boundary, body } = multipart(
-    { name: input.name, mimeType: DOC_MIME, parents: [input.folderId] },
-    input.html,
+  content: Buffer;
+}): Promise<{ id: string }> {
+  const boundary = `noma${Date.now().toString(36)}`;
+  const head = Buffer.from(
+    [
+      `--${boundary}`,
+      "Content-Type: application/json; charset=UTF-8",
+      "",
+      JSON.stringify({
+        name: input.name,
+        mimeType: "application/pdf",
+        parents: [input.folderId],
+      }),
+      `--${boundary}`,
+      "Content-Type: application/pdf",
+      "",
+      "",
+    ].join("\r\n"),
   );
-  const json = (await (
-    await opsFetch(
-      `${DRIVE_UPLOAD}?uploadType=multipart&supportsAllDrives=true&fields=id,webViewLink`,
-      {
-        method: "POST",
-        headers: { "Content-Type": `multipart/related; boundary=${boundary}` },
-        body,
-      },
-    )
-  ).json()) as { id: string; webViewLink?: string };
-  return {
-    id: json.id,
-    url:
-      json.webViewLink ?? `https://docs.google.com/document/d/${json.id}/edit`,
-  };
-}
-
-/** Reemplaza el contenido del Doc (tras un ajuste pedido en el hilo). */
-export async function replaceDocHtml(docId: string, html: string) {
-  await opsFetch(
-    `${DRIVE_UPLOAD}/${docId}?uploadType=media&supportsAllDrives=true`,
+  const tail = Buffer.from(`\r\n--${boundary}--\r\n`);
+  const res = await opsFetch(
+    `${DRIVE_UPLOAD}?uploadType=multipart&supportsAllDrives=true&fields=id`,
     {
-      method: "PATCH",
-      headers: { "Content-Type": "text/html; charset=UTF-8" },
-      body: html,
+      method: "POST",
+      headers: { "Content-Type": `multipart/related; boundary=${boundary}` },
+      body: new Uint8Array(Buffer.concat([head, input.content, tail])),
     },
   );
-}
-
-/** PDF del Doc (para adjuntarlo al correo: Equifax no abre el Drive). */
-export async function exportDocPdf(docId: string): Promise<Buffer> {
-  const res = await opsFetch(
-    `${DRIVE}/${docId}/export?mimeType=application/pdf`,
-  );
-  return Buffer.from(await res.arrayBuffer());
+  return (await res.json()) as { id: string };
 }
 
 /** Texto plano de un Doc (notas de Gemini). */
