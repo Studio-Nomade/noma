@@ -296,3 +296,64 @@ export async function createDraftAsUser(input: {
     url: `https://mail.google.com/mail/u/${encodeURIComponent(input.from.email)}/#drafts?compose=${json.message.id}`,
   };
 }
+
+export type OpsCalendarEvent = {
+  id: string;
+  summary: string;
+  start: Date;
+  end: Date;
+  attendees: { email: string; name?: string }[];
+  meetLink: string | null;
+  htmlLink: string | null;
+};
+
+/** Eventos del calendario de operations@ en un rango (para tomar reuniones ya agendadas). */
+export async function listOpsEvents(input: {
+  from: Date;
+  to: Date;
+  q?: string;
+}): Promise<OpsCalendarEvent[]> {
+  const params = new URLSearchParams({
+    timeMin: input.from.toISOString(),
+    timeMax: input.to.toISOString(),
+    singleEvents: "true",
+    orderBy: "startTime",
+    maxResults: "100",
+  });
+  if (input.q) params.set("q", input.q);
+  const json = (await (
+    await opsFetch(
+      `https://www.googleapis.com/calendar/v3/calendars/primary/events?${params}`,
+    )
+  ).json()) as {
+    items?: {
+      id: string;
+      status?: string;
+      summary?: string;
+      start?: { dateTime?: string };
+      end?: { dateTime?: string };
+      attendees?: {
+        email?: string;
+        displayName?: string;
+        resource?: boolean;
+      }[];
+      hangoutLink?: string;
+      htmlLink?: string;
+    }[];
+  };
+  return (json.items ?? [])
+    .filter(
+      (e) => e.status !== "cancelled" && e.start?.dateTime && e.end?.dateTime,
+    )
+    .map((e) => ({
+      id: e.id,
+      summary: e.summary ?? "",
+      start: new Date(e.start!.dateTime!),
+      end: new Date(e.end!.dateTime!),
+      attendees: (e.attendees ?? [])
+        .filter((a) => a.email && !a.resource)
+        .map((a) => ({ email: a.email!.toLowerCase(), name: a.displayName })),
+      meetLink: e.hangoutLink ?? null,
+      htmlLink: e.htmlLink ?? null,
+    }));
+}
