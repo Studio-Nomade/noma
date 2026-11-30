@@ -26,6 +26,7 @@ import {
 import { slackAgentTools } from "./tools";
 import { handleMeetingsChannelMessage } from "@/features/meetings/flow";
 import { meetingsChannel } from "@/features/meetings/rules";
+import type { SlackFileInfo } from "@/features/slack-notify/slack-bot";
 
 /** Evento `message` de la Events API de Slack (campos que se usan). */
 export type SlackMessageEvent = {
@@ -38,6 +39,8 @@ export type SlackMessageEvent = {
   text?: string;
   ts: string;
   thread_ts?: string;
+  /** Archivos compartidos (subtype file_share), p. ej. audios. */
+  files?: SlackFileInfo[];
 };
 
 /** Marca el evento como procesado; false si ya lo estaba (reintento). */

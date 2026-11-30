@@ -6,7 +6,8 @@ import {
 import { verifySlackSignature } from "@/features/slack-agent/signature";
 
 export const runtime = "nodejs";
-export const maxDuration = 60;
+// Minutas: transcribir un audio y reescribir la minuta con Claude toma tiempo.
+export const maxDuration = 300;
 
 /**
  * Events API de Slack para la app Noma: mensajes directos con Sebastián y Ana

@@ -19,6 +19,8 @@ import {
   getSlackUserEmail,
   lookupSlackUserByEmail,
   postBotMessage,
+  uploadBotFile,
+  type SlackFileInfo,
 } from "@/features/slack-notify/slack-bot";
 import {
   cleanSlackText,
@@ -28,22 +30,21 @@ import {
 import { callClaudeStructured, claudeConfigured } from "@/lib/ai/claude";
 import {
   cancelOpsEvent,
-  createDocFromHtml,
   createDraftAsUser,
   DraftScopeError,
   ensureMeetingFolder,
-  exportDocPdf,
   fileIntoFolder,
   geminiNotesFromEvent,
   listOpsEvents,
   readDocText,
-  replaceDocHtml,
   searchGeminiNotes,
+  uploadPdfToFolder,
 } from "./google";
+import { transcribeSlackAudio } from "./audio";
+import { renderMinutesPdf } from "./minutes-pdf";
 import { renderMinutesEmail } from "./minutes-email";
 import {
   minutesSlackPreview,
-  renderStudioMinutes,
   STUDIO_MINUTES_PROMPT,
   studioMinutesSchema,
   type StudioMinutes,
@@ -56,11 +57,14 @@ import {
   titleMatchScore,
   formatSlot,
   isApproval,
+  isAudioFile,
   isCancel,
   isProcessNow,
+  isShowPdf,
   meetingFolderName,
   meetingsChannel,
   meetingTitle,
+  minutesPdfName,
   minutesRecipients,
   minutesSubject,
   normalizeArea,
@@ -73,8 +77,11 @@ import {
  * #noma-reuniones: un hilo = una reunión.
  * 1. Mensaje nuevo → Noma propone la invitación en el hilo.
  * 2. «ok» → agenda desde operations@ (Meet; Gemini toma notas) y crea la carpeta.
- * 3. Cron → notas de Gemini a la carpeta, minuta (Doc) y aviso en el hilo.
- * 4. «aprobar» → borrador del correo con el PDF en la casilla de quien la pidió.
+ * 3. Cron → notas de Gemini a la carpeta y minuta: mensaje nuevo que etiqueta a
+ *    quien la pidió, con el PDF borrador en su hilo.
+ * 4. Ajustes por escrito o por audio en ese hilo → PDF nuevo.
+ * 5. «aprobar» → borrador del correo con el PDF final en la casilla de quien la
+ *    pidió; el PDF final queda también en la carpeta de la reunión.
  */
 
 export type MeetingsSlackEvent = {
@@ -85,6 +92,7 @@ export type MeetingsSlackEvent = {
   text?: string;
   ts: string;
   thread_ts?: string;
+  files?: SlackFileInfo[];
 };
 
 const GRACE_MIN = 10;
@@ -338,14 +346,30 @@ export async function handleMeetingsChannelMessage(
   event: MeetingsSlackEvent,
   eventId: string,
 ) {
-  if (!event.user || event.bot_id || event.subtype) return;
+  if (!event.user || event.bot_id) return;
+  if (event.subtype && event.subtype !== "file_share") return;
   if (event.channel !== meetingsChannel()) return;
   if (!(await claim(eventId, event.channel))) return;
-  const text = cleanSlackText(event.text ?? "");
-  if (!text) return;
   const threadTs = event.thread_ts ?? event.ts;
   const reply = (msg: string) =>
     say({ slackChannelId: event.channel, slackThreadTs: threadTs }, msg);
+  let text = cleanSlackText(event.text ?? "");
+  const audio = (event.files ?? []).find((f) => isAudioFile(f));
+  if (audio) {
+    const heard = await transcribeSlackAudio(audio).catch((err) => {
+      console.error("[meetings:audio]", err);
+      return null;
+    });
+    if (!heard) {
+      await reply(
+        "No pude transcribir el audio. ¿Me lo escribes en este hilo?",
+      ).catch(() => undefined);
+      return;
+    }
+    await reply(`🎙️ Entendí: «${heard.slice(0, 600)}»`).catch(() => undefined);
+    text = [text, heard].filter(Boolean).join("\n");
+  }
+  if (!text) return;
 
   const email = await getSlackUserEmail(event.user).catch(() => null);
   if (!email || !slackAgentEmails().includes(email)) {
@@ -602,6 +626,10 @@ async function threadReply(m: StudioMeeting, text: string, author: string) {
       return;
     }
     case "minuta_borrador": {
+      if (isShowPdf(text)) {
+        await shareDraftPdf(m);
+        return;
+      }
       if (isApproval(text)) {
         await approveMinutes(m);
         return;
@@ -610,6 +638,10 @@ async function threadReply(m: StudioMeeting, text: string, author: string) {
       return;
     }
     case "minuta_aprobada":
+      if (isShowPdf(text)) {
+        await shareDraftPdf(m);
+        return;
+      }
       if (isApproval(text)) {
         await approveMinutes(m);
         return;
@@ -859,22 +891,8 @@ async function processMeeting(
     timeoutMs: 150_000,
   });
 
-  const signer = await signerName(m.requesterEmail);
-  const { html } = renderStudioMinutes({
-    ...docMeta(m),
-    title: m.title,
-    dateLabel: dateLabel(m),
-    data,
-    signature: signer,
-  });
-  const doc = await createDocFromHtml({
-    folderId: folder.id,
-    name: `Minuta - ${m.clientName ?? "Studio Nomade"} - ${m.meetingType ?? "Reunión"} - ${meetingFolderName(m.startsAt, "").slice(0, 8)}`,
-    html,
-  });
   await setStatus(m.id, "minuta_borrador", {
     minutes: data as unknown as Record<string, unknown>,
-    minutesDocId: doc.id,
     lastError: null,
   });
   const slackId = await lookupSlackUserByEmail(m.requesterEmail).catch(
@@ -882,27 +900,29 @@ async function processMeeting(
   );
   const requesterSlack = slackId ? `<@${slackId}>` : m.requesterEmail;
   // La minuta llega horas después del pedido: va en un mensaje nuevo del
-  // canal, etiquetando a quien la pidió, y la conversación sigue en su hilo.
+  // canal, etiquetando a quien la pidió, con el PDF borrador en su hilo.
   const card = [
     `${requesterSlack} 📝 *Borrador de minuta · ${m.title}*`,
     minutesSlackPreview(data),
     "",
-    `<${doc.url}|Abrir la minuta en Drive> · ${filed.moved ? "notas de Gemini movidas" : "copia de las notas de Gemini"} a la carpeta de la reunión.`,
-    "Responde *aprobar* en este hilo y te dejo el correo listo en tu Gmail (PDF adjunto), o dime qué ajustar.",
+    `Notas de Gemini ${filed.moved ? "movidas" : "copiadas"} a la <https://drive.google.com/drive/folders/${folder.id}|carpeta de la reunión>.`,
+    "Revisa el PDF en el hilo. Para ajustarla, escríbeme o mándame un audio en el hilo; cuando esté bien, responde *aprobar* y te dejo el correo con el PDF en tu Gmail.",
   ].join("\n");
   const posted = await postBotMessage({
     channel: m.slackChannelId,
     text: `Borrador de minuta · ${m.title}`.slice(0, 300),
     mrkdwn: toMrkdwn(card),
   });
-  await db
+  const [row] = await db
     .update(studioMeetings)
     .set({ slackThreadTs: posted.ts, updatedAt: new Date() })
-    .where(eq(studioMeetings.id, m.id));
+    .where(eq(studioMeetings.id, m.id))
+    .returning();
   await say(
     m,
     "📝 La minuta está lista: la seguimos en un mensaje nuevo del canal.",
   ).catch(() => undefined);
+  await sharePdf(row, data, true);
   return "minuta";
 }
 
@@ -915,15 +935,76 @@ const AREA_LABEL: Record<string, string> = {
   SN: "Studio Nomade",
 };
 
-function docMeta(m: StudioMeeting) {
-  return {
-    client: m.clientName,
-    meetingType: m.meetingType,
+function folio(m: StudioMeeting) {
+  return m.startsAt
+    ? `MINUTA · ${(m.clientName ?? "SN").slice(0, 3).toUpperCase()} · ${meetingFolderName(m.startsAt, "").slice(0, 8)}`
+    : "MINUTA";
+}
+
+function santiagoTime(d: Date) {
+  return d.toLocaleTimeString("es-CL", {
+    timeZone: "America/Santiago",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  });
+}
+
+/** PDF de la minuta (formato único; sin notas internas). */
+function minutesPdf(m: StudioMeeting, data: StudioMinutes) {
+  const start = m.startsAt ?? new Date();
+  const end = new Date(start.getTime() + m.durationMin * 60_000);
+  const weekday = start
+    .toLocaleDateString("es-CL", {
+      timeZone: "America/Santiago",
+      weekday: "short",
+    })
+    .replace(".", "");
+  const day = start
+    .toLocaleDateString("es-CL", {
+      timeZone: "America/Santiago",
+      day: "2-digit",
+      month: "2-digit",
+      year: "numeric",
+    })
+    .replace(/\//g, "-");
+  return renderMinutesPdf({
+    data,
+    meetingType: m.meetingType ?? m.title,
+    client: m.clientName ?? "Studio Nomade",
     areaLabel: m.area ? (AREA_LABEL[m.area] ?? m.area) : null,
-    folio: m.startsAt
-      ? `MINUTA · ${(m.clientName ?? "SN").slice(0, 3).toUpperCase()} · ${meetingFolderName(m.startsAt, "").slice(0, 8)}`
-      : "MINUTA",
-  };
+    folio: folio(m),
+    date: `${weekday.charAt(0).toUpperCase()}${weekday.slice(1)} ${day}`,
+    time: `${santiagoTime(start)} – ${santiagoTime(end)}`,
+    modality: m.meetLink ? "Google Meet" : "Presencial",
+  });
+}
+
+function subjectOf(m: StudioMeeting) {
+  return minutesSubject({
+    client: m.clientName,
+    type: m.meetingType,
+    title: m.title,
+    startsAt: m.startsAt ?? new Date(),
+  });
+}
+
+/** Sube el PDF de la minuta al hilo de la reunión. */
+async function sharePdf(m: StudioMeeting, data: StudioMinutes, draft: boolean) {
+  const pdf = await minutesPdf(m, data);
+  const name = minutesPdfName(subjectOf(m), draft);
+  await uploadBotFile({
+    channel: m.slackChannelId,
+    threadTs: m.slackThreadTs,
+    filename: name,
+    title: name.replace(/\.pdf$/, ""),
+    content: pdf,
+  });
+}
+
+async function shareDraftPdf(m: StudioMeeting) {
+  if (!m.minutes) return;
+  await sharePdf(m, m.minutes as unknown as StudioMinutes, true);
 }
 
 async function signerName(email: string) {
@@ -936,7 +1017,7 @@ async function signerName(email: string) {
 }
 
 async function reviseMinutes(m: StudioMeeting, instruction: string) {
-  if (!m.minutes || !m.minutesDocId || !m.startsAt) return;
+  if (!m.minutes || !m.startsAt) return;
   const { data } = await callClaudeStructured<StudioMinutes>({
     feature: "meetings_minutes_edit",
     model: slackAgentModel(),
@@ -947,30 +1028,18 @@ async function reviseMinutes(m: StudioMeeting, instruction: string) {
     schema: studioMinutesSchema,
     timeoutMs: 90_000,
   });
-  const { html } = renderStudioMinutes({
-    ...docMeta(m),
-    title: m.title,
-    dateLabel: dateLabel(m),
-    data,
-    signature: await signerName(m.requesterEmail),
-  });
-  await replaceDocHtml(m.minutesDocId, html);
   await setStatus(m.id, "minuta_borrador", {
     minutes: data as unknown as Record<string, unknown>,
   });
   await say(
     m,
-    [
-      "✏️ *Minuta ajustada*",
-      minutesSlackPreview(data),
-      "",
-      `<https://docs.google.com/document/d/${m.minutesDocId}/edit|Abrir la minuta> · responde *aprobar* para dejar el correo en tu Gmail.`,
-    ].join("\n"),
+    "✏️ *Minuta ajustada.* Revisa el PDF nuevo; si está bien, responde *aprobar*.",
   );
+  await sharePdf(m, data, true);
 }
 
 async function approveMinutes(m: StudioMeeting) {
-  if (!m.minutes || !m.minutesDocId || !m.startsAt) return;
+  if (!m.minutes || !m.startsAt) return;
   const sender = await studioSenderFor(m.requesterEmail);
   if (!sender) {
     await say(
@@ -1006,7 +1075,8 @@ async function approveMinutes(m: StudioMeeting) {
     senderEmail: sender.email,
     greetingNames,
   });
-  const pdf = await exportDocPdf(m.minutesDocId);
+  const pdf = await minutesPdf(m, data);
+  const pdfName = minutesPdfName(subject, false);
   try {
     const draft = await createDraftAsUser({
       userId: sender.userId,
@@ -1018,13 +1088,21 @@ async function approveMinutes(m: StudioMeeting) {
       text,
       attachments: [
         {
-          filename: `${subject.replace(/[\\/:*?"<>|]+/g, "-")}.pdf`,
+          filename: pdfName,
           mimeType: "application/pdf",
           content: pdf,
         },
       ],
     });
     await setStatus(m.id, "minuta_aprobada", { gmailDraftId: draft.draftId });
+    // El PDF final queda también en la carpeta de la reunión.
+    if (m.driveFolderId) {
+      await uploadPdfToFolder({
+        folderId: m.driveFolderId,
+        name: pdfName,
+        content: pdf,
+      }).catch((err) => console.error("[meetings:pdf-drive]", err));
+    }
     await say(
       m,
       [

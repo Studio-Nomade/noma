@@ -1,6 +1,10 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
 import {
+  isAudioFile,
+  isShowPdf,
+  minutesPdfName,
+  vttToText,
   clientFolderName,
   formatSlot,
   isApproval,
@@ -113,4 +117,27 @@ test("tomar reunión ya agendada: pedido, coincidencia y destinatario", async ()
     client: "Equifax",
     type: "Chao Deudas D2C",
   });
+});
+
+test("audios de Slack y transcripción VTT", () => {
+  assert.equal(isAudioFile({ subtype: "slack_audio" }), true);
+  assert.equal(isAudioFile({ mimetype: "audio/webm" }), true);
+  assert.equal(isAudioFile({ mimetype: "application/pdf" }), false);
+  assert.equal(
+    vttToText(
+      "WEBVTT\n\n1\n00:00:00.000 --> 00:00:02.000\nCambia la fecha\n\n2\n00:00:02.000 --> 00:00:04.000\n<v Ana>de la tarea dos</v>\n",
+    ),
+    "Cambia la fecha de la tarea dos",
+  );
+});
+
+test("pedir el PDF y su nombre", () => {
+  assert.equal(isShowPdf("pdf"), true);
+  assert.equal(isShowPdf("ver pdf"), true);
+  assert.equal(isShowPdf("Mándame el PDF"), true);
+  assert.equal(isShowPdf("cambia el pdf para que diga X"), false);
+  assert.equal(
+    minutesPdfName("Minuta | Equifax - Chao Deudas D2C - 30-11-2026", true),
+    "Minuta - Equifax - Chao Deudas D2C - 30-11-2026 (borrador).pdf",
+  );
 });
