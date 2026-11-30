@@ -231,3 +231,94 @@ export async function getConversationMessages(input: {
   // conversations.history viene del más nuevo al más antiguo.
   return input.threadTs ? messages : messages.reverse();
 }
+
+/**
+ * Sube un archivo como el bot Noma y lo comparte en el canal (o en el hilo).
+ * Requiere el scope `files:write`.
+ */
+export async function uploadBotFile(input: {
+  channel: string;
+  threadTs?: string | null;
+  filename: string;
+  title: string;
+  content: Buffer;
+  initialComment?: string;
+}): Promise<{ fileId: string }> {
+  const ticket = await slackApi<
+    SlackApiResponse & { upload_url?: string; file_id?: string }
+  >(
+    "files.getUploadURLExternal",
+    { filename: input.filename, length: input.content.length },
+    { form: true },
+  );
+  if (!ticket.ok || !ticket.upload_url || !ticket.file_id) {
+    throw new Error(
+      `Slack files.getUploadURLExternal: ${ticket.error ?? "sin url"}`,
+    );
+  }
+  const upload = await fetch(ticket.upload_url, {
+    method: "POST",
+    body: new Uint8Array(input.content),
+    signal: AbortSignal.timeout(30_000),
+  });
+  if (!upload.ok) {
+    throw new Error(`Slack upload: HTTP ${upload.status}`);
+  }
+  const done = await slackApi<SlackApiResponse>(
+    "files.completeUploadExternal",
+    {
+      files: [{ id: ticket.file_id, title: input.title }],
+      channel_id: input.channel,
+      ...(input.threadTs ? { thread_ts: input.threadTs } : {}),
+      ...(input.initialComment
+        ? { initial_comment: input.initialComment }
+        : {}),
+    },
+  );
+  if (!done.ok) {
+    throw new Error(`Slack files.completeUploadExternal: ${done.error}`);
+  }
+  return { fileId: ticket.file_id };
+}
+
+/** Archivo de Slack (campos que se usan; los clips de audio traen transcripción). */
+export type SlackFileInfo = {
+  id: string;
+  name?: string;
+  mimetype?: string;
+  filetype?: string;
+  subtype?: string;
+  url_private_download?: string;
+  url_private?: string;
+  vtt?: string;
+  transcription?: {
+    status?: string;
+    preview?: { content?: string; has_more?: boolean };
+  };
+};
+
+/** `files.info` con el token del bot (scope `files:read`). */
+export async function getBotFileInfo(fileId: string): Promise<SlackFileInfo> {
+  const result = await slackApi<SlackApiResponse & { file?: SlackFileInfo }>(
+    "files.info",
+    { file: fileId },
+    { form: true },
+  );
+  if (!result.ok || !result.file) {
+    throw new Error(`Slack files.info: ${result.error ?? "sin archivo"}`);
+  }
+  return result.file;
+}
+
+/** Descarga un archivo privado de Slack (scope `files:read`). */
+export async function downloadBotFile(url: string): Promise<Buffer> {
+  const token = botToken();
+  if (!token) throw new Error("SLACK_BOT_TOKEN no configurado.");
+  const res = await fetch(url, {
+    headers: { authorization: `Bearer ${token}` },
+    cache: "no-store",
+    signal: AbortSignal.timeout(30_000),
+  });
+  if (!res.ok) throw new Error(`Slack descarga: HTTP ${res.status}`);
+  return Buffer.from(await res.arrayBuffer());
+}

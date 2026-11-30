@@ -280,3 +280,48 @@ export function parseMeetingTitle(title: string): {
   if (!m) return { area: null, client: null, type: null };
   return { area: m[1].split("+")[0], client: m[2], type: m[3] };
 }
+
+/** ¿Es un audio (clip de Slack o archivo de audio)? */
+export function isAudioFile(file: {
+  mimetype?: string;
+  subtype?: string;
+  filetype?: string;
+}) {
+  return (
+    file.subtype === "slack_audio" ||
+    Boolean(file.mimetype?.startsWith("audio/")) ||
+    ["m4a", "mp3", "wav", "ogg", "webm", "aac"].includes(file.filetype ?? "")
+  );
+}
+
+/** Texto de una transcripción WebVTT (sin cabecera, tiempos ni números). */
+export function vttToText(vtt: string) {
+  return vtt
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(
+      (l) =>
+        l &&
+        l !== "WEBVTT" &&
+        !/^\d+$/.test(l) &&
+        !/-->/.test(l) &&
+        !/^(NOTE|STYLE|Kind:|Language:)/.test(l),
+    )
+    .map((l) => l.replace(/<[^>]+>/g, ""))
+    .join(" ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/** «pdf», «ver pdf», «manda el pdf»: volver a subir el PDF de la minuta. */
+export function isShowPdf(text: string) {
+  return /^(ver |manda(me)? |envia(me)? |sube |muestra(me)? )?(el )?pdf$/.test(
+    fold(text),
+  );
+}
+
+/** Nombre del PDF: «Minuta | Cliente - Tipo - DD-MM-AAAA (borrador).pdf». */
+export function minutesPdfName(subject: string, draft: boolean) {
+  const base = subject.replace(/[\\/:*?"<>|]+/g, "-").trim();
+  return `${base}${draft ? " (borrador)" : ""}.pdf`;
+}
