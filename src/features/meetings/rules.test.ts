@@ -100,6 +100,18 @@ test("tomar reunión ya agendada: pedido, coincidencia y destinatario", async ()
     "Chao Deudas de hoy",
   );
   assert.equal(adoptQuery("Agenda con Equifax el lunes a las 11"), null);
+  assert.equal(
+    adoptQuery("Dame la minuta de la reunión con Equifax chao deudas"),
+    "Equifax chao deudas",
+  );
+  assert.equal(
+    adoptQuery("¿Me armas la minuta de Chao Deudas D2C?"),
+    "Chao Deudas D2C",
+  );
+  assert.equal(
+    adoptQuery("Agenda una reunión para revisar la minuta de Boden"),
+    null,
+  );
   assert.equal(stripForWhom("Chao Deudas D2C para Ana"), "Chao Deudas D2C");
   assert.equal(
     requesterFromText(
