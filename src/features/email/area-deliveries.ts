@@ -128,9 +128,11 @@ export async function processAreaStory(
   const story = options.story ?? (await getStory(storyGid));
   if (story.resource_subtype !== "comment_added") return "skipped_not_command";
   const botUserGid = options.botUserGid ?? (await resolveBotUserGid());
-  if (!story.created_by || story.created_by.gid === botUserGid) {
-    return "skipped_bot";
-  }
+  if (!story.created_by) return "skipped_bot";
+  // La cuenta de Noma también entrega (p. ej. cuando Ana le pide publicar una
+  // entrega): sale a nombre del responsable de la tarea. Sus comentarios
+  // automáticos nunca empiezan con un comando, así que no hay loop.
+  const byNoma = story.created_by.gid === botUserGid;
   const command = storyCommand(story);
   if (
     !command ||
@@ -306,14 +308,23 @@ export async function processAreaStory(
     .returning();
   const threads: AreaMailboxThread[] = threadRow?.threads ?? [];
 
+  const assignee = await getTaskAssignee(rootGid).catch(() => null);
+  const assigneeEmail =
+    assignee?.email ??
+    (assignee?.gid ? await emailForAsanaUser(assignee.gid) : null);
+
   // Quién envía: la cuenta de Google de quien comenta, si está conectada.
-  const commenterEmail = await emailForAsanaUser(story.created_by.gid);
+  // Si comenta Noma, la entrega va a nombre del responsable de la tarea y
+  // sale desde la casilla de solicitudes.
+  const commenterEmail = byNoma
+    ? assigneeEmail
+    : await emailForAsanaUser(story.created_by.gid);
   // Firma con el nombre del equipo en Noma (no el de Asana, que puede ser
   // un apodo); si no está, el de Asana.
   const commenterName =
     (await studioDisplayName(commenterEmail)) ??
-    (story.created_by.name?.trim() || null);
-  const sender = await studioSenderFor(commenterEmail);
+    ((byNoma ? assignee?.name : story.created_by.name)?.trim() || null);
+  const sender = byNoma ? null : await studioSenderFor(commenterEmail);
   const operations = requestsMailbox();
 
   // Asunto e hilo: cada entrega abre su asunto «- Entrega NN»; consultas y
@@ -330,11 +341,6 @@ export async function processAreaStory(
       normalizeThreadSubject(item.subject) === normalizeThreadSubject(subject),
   );
   const previous = sameSubject.at(-1) ?? null;
-
-  const assignee = await getTaskAssignee(rootGid).catch(() => null);
-  const assigneeEmail =
-    assignee?.email ??
-    (assignee?.gid ? await emailForAsanaUser(assignee.gid) : null);
 
   const common = {
     folio: client ? `${project.areaCode} · ${client}` : project.areaCode,
@@ -585,6 +591,12 @@ export async function processAreaStory(
           "Gmail rechazó el envío desde tu cuenta (vuelve a conectar Google en Noma)",
         );
       }
+    } else if (byNoma) {
+      sent = await sendOperations(
+        commenterName
+          ? `la publicó Noma: va a nombre del responsable de la tarea (${commenterName})`
+          : "la publicó Noma y la tarea no tiene responsable: va firmada por Design Team",
+      );
     } else {
       sent = await sendOperations(
         "tu cuenta de Google no está conectada en Noma (Mis conexiones)",

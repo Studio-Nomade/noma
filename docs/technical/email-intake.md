@@ -459,6 +459,14 @@ Aprobado / Finalizado. Siempre envía un acuse corto en el hilo de correo
 («Lo recibimos por WhatsApp y lo registramos…») para dejar constancia
 escrita. Idempotente por comentario (`request_deliveries.kind = 'cliente'`).
 
+### Comandos publicados por la cuenta de Noma
+
+La cuenta **Noma | Studio Nomade** también puede publicar `ENTREGA NN`, `CONSULTA`, `Comentario` y `CLIENTE`, por ejemplo cuando Ana le pide a Noma (o a un asistente con esa cuenta) dejar una entrega en la tarea. Se procesan igual que los del equipo, con las mismas confirmaciones en la tarea: enviada, programada fuera de horario o no enviada con su motivo.
+
+- **Sin loops:** los comandos solo se reconocen al inicio del comentario, y los comentarios automáticos de Noma siempre empiezan con «Noma…», «Fuera del horario…» o «Respuesta del cliente…». Los demás cambios que hace Noma (Estado, asignaciones) se siguen ignorando.
+- **Modelo A (canal de cliente):** sale desde el alias con la firma de siempre. Noma no queda como autor ni en copia, y no se asigna la tarea.
+- **Modelo B (proyectos de área):** va a nombre del **responsable de la tarea principal**. Sale desde la casilla de solicitudes con su nombre y su firma, y «Responder a» lleva al responsable y a la casilla. Sin responsable, va firmado por Design Team.
+
 ### Orden de la sección del mes
 
 Cada solicitud nueva queda **primera** en su sección: tras crear la tarea,
