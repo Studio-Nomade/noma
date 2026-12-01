@@ -505,6 +505,13 @@
       "when": 1795788239861,
       "tag": "0071_studio_meetings",
       "breakpoints": true
+    },
+    {
+      "idx": 72,
+      "version": "7",
+      "when": 1796155610861,
+      "tag": "0072_area_copia_fija",
+      "breakpoints": true
     }
   ]
 }

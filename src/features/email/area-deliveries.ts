@@ -206,6 +206,10 @@ export async function processAreaStory(
     : parseAreaContacts(fieldText(root, CONTACT_FIELD));
   const contact = contacts[0]?.email ?? null;
   const contactCc = contacts.slice(1).map((item) => item.email);
+  // Copia fija del área (líder y dirección), sin repetir al cliente.
+  const fixedCc = (project.ccEmails ?? [])
+    .map((email) => email.trim().toLowerCase())
+    .filter((email) => email && !contacts.some((c) => c.email === email));
   if (!contact) {
     return reject(
       "Sin «Correo de contacto».",
@@ -470,6 +474,9 @@ export async function processAreaStory(
     for (const email of contactCc) {
       if (!cc.includes(email) && email !== from.email) cc.unshift(email);
     }
+    for (const email of fixedCc) {
+      if (!cc.includes(email) && email !== from.email) cc.push(email);
+    }
     if (operations && !cc.includes(operations) && operations !== from.email) {
       cc.push(operations);
     }
@@ -519,6 +526,9 @@ export async function processAreaStory(
     });
     for (const email of contactCc) {
       if (!cc.includes(email) && email !== operations) cc.unshift(email);
+    }
+    for (const email of fixedCc) {
+      if (!cc.includes(email) && email !== operations) cc.push(email);
     }
     const headers = threadHeaders(operations);
     const out = renderFor(operations);
