@@ -49,6 +49,7 @@ import {
   parseClientRelayCommand,
   type ClientRelayCommand,
   commentCommandActive,
+  nomaCommandActive,
   parseCommentCommand,
   parseConsultaCommand,
   parseDeliveryCommand,
@@ -158,7 +159,22 @@ export function storyCommand(story: AsanaStory): Command | null {
   return null;
 }
 
-function authorLabel(story: AsanaStory) {
+/** Comandos que la cuenta de Noma puede publicar a nombre del equipo. */
+function acceptsNomaCommand(
+  command: Command | null,
+  createdAt: string | null | undefined,
+) {
+  if (command?.kind === "cliente") return true;
+  if (!nomaCommandActive(createdAt)) return false;
+  return (
+    command?.kind === "delivery" ||
+    command?.kind === "consulta" ||
+    command?.kind === "comentario"
+  );
+}
+
+function authorLabel(story: AsanaStory, botUserGid?: string) {
+  if (botUserGid && story.created_by?.gid === botUserGid) return null;
   const name = story.created_by?.name?.trim();
   return name ? name.split(/\s+/).slice(0, 2).join(" ") : null;
 }
@@ -207,10 +223,12 @@ export async function processAsanaStory(
   }
   if (!story.created_by) return "skipped_bot";
   const command = storyCommand(story);
-  // Lo que comenta la cuenta de Noma se ignora (evita loops), salvo «CLIENTE»:
-  // el equipo (o un asistente con la cuenta de Noma) registra un mensaje del
-  // cliente. Noma nunca escribe comentarios que empiecen con «CLIENTE».
-  if (story.created_by.gid === botUserGid && command?.kind !== "cliente") {
+  // La cuenta de Noma también entrega, consulta, comenta y registra mensajes
+  // del cliente («CLIENTE»): el equipo le pide publicar en Asana (p. ej. Ana).
+  // Sus comentarios automáticos nunca empiezan con un comando, así que no hay
+  // loop. Lo demás que hace Noma (cambios de Estado) se ignora.
+  const byNoma = story.created_by.gid === botUserGid;
+  if (byNoma && !acceptsNomaCommand(command, story.created_at)) {
     return "skipped_bot";
   }
   if (!command) return "skipped_not_delivery";
@@ -407,7 +425,7 @@ export async function processAsanaStory(
       files: command.delivery.files,
       attachments: attachmentInfo,
       note: command.delivery.note,
-      author: authorLabel(story),
+      author: authorLabel(story, botUserGid),
       appliedAdjustments: applied.map((item) => item.text),
       pieceLabel: piece?.label ?? (requestTitle(request) || null),
     });
@@ -427,7 +445,7 @@ export async function processAsanaStory(
         : 1,
       questions: command.consulta.questions,
       blocking: command.consulta.blocking,
-      author: authorLabel(story),
+      author: authorLabel(story, botUserGid),
     });
   } else if (command.kind === "comentario") {
     if (
@@ -446,7 +464,7 @@ export async function processAsanaStory(
       text: command.comment.text,
       files: command.comment.files,
       attachments: attachmentInfo,
-      author: authorLabel(story),
+      author: authorLabel(story, botUserGid),
     });
   } else {
     rendered = renderEvaluationEmail({
@@ -469,7 +487,7 @@ export async function processAsanaStory(
       ? null
       : await studioTeam(
           taskGid,
-          story.created_by.gid,
+          byNoma ? null : story.created_by.gid,
           channel.ccProjectOwner ? channel.asanaProjectGid : null,
         );
   const cc = team
@@ -617,7 +635,7 @@ export async function processAsanaStory(
     .where(eq(clientRequests.id, request.id));
 
   // Sin responsable: queda asignada a quien hizo la entrega o la consulta.
-  if (team && !team.assignee) {
+  if (team && !team.assignee && !byNoma) {
     await setTaskAssignee(taskGid, story.created_by.gid).catch((error) =>
       console.error("[email:delivery:assignee]", error),
     );
@@ -839,12 +857,12 @@ async function resolveDeliveryRequest(taskGid: string): Promise<{
 /** Correo de quien comenta y responsable de la tarea (null si Asana falla). */
 async function studioTeam(
   taskGid: string,
-  commenterGid: string,
+  commenterGid: string | null,
   managerProjectGid: string | null = null,
 ) {
   try {
     const [commenterEmail, assignee, manager] = await Promise.all([
-      getUserEmail(commenterGid).catch(() => null),
+      commenterGid ? getUserEmail(commenterGid).catch(() => null) : null,
       getTaskAssignee(taskGid),
       managerProjectGid
         ? getProjectOwner(managerProjectGid).catch(() => null)
@@ -925,7 +943,8 @@ export async function reconcileAsanaDeliveries({
       if (
         settled.has(story.gid) ||
         !command ||
-        (story.created_by?.gid === botUserGid && command.kind !== "cliente")
+        (story.created_by?.gid === botUserGid &&
+          !acceptsNomaCommand(command, story.created_at))
       ) {
         continue;
       }
