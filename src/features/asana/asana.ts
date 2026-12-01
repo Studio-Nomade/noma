@@ -355,11 +355,24 @@ export async function createSection(projectGid: string, name: string) {
   );
 }
 
+/** Mueve una sección antes de otra (o al inicio del proyecto). */
+export async function insertSectionBefore(
+  projectGid: string,
+  sectionGid: string,
+  beforeSectionGid: string,
+) {
+  await asanaRequest(
+    "POST",
+    `/projects/${encodeURIComponent(projectGid)}/sections/insert`,
+    { body: { section: sectionGid, before_section: beforeSectionGid } },
+  );
+}
+
 const sectionCache = new Map<string, AsanaSection>();
 
 /**
  * Sección del mes según la plantilla del canal ("{Mes} | {YYYY}" →
- * "Octubre | 2026"); si no existe se crea al final del proyecto.
+ * "Octubre | 2026"); si no existe se crea al inicio del proyecto.
  */
 export async function ensureMonthSection(
   projectGid: string,
@@ -381,6 +394,13 @@ export async function ensureMonthSection(
     return { ...existing, created: false };
   }
   const created = await createSection(projectGid, name);
+  // El mes nuevo va arriba, antes del más reciente (Asana la crea al final,
+  // debajo de «Adicionales»). Si falla, la sección igual sirve.
+  if (sections[0]) {
+    await insertSectionBefore(projectGid, created.gid, sections[0].gid).catch(
+      (error) => console.warn("[asana] no se pudo subir la sección", error),
+    );
+  }
   sectionCache.set(key, created);
   return { ...created, created: true };
 }
