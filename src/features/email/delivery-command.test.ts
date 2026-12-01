@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   commentCommandActive,
+  nomaCommandActive,
   parseCommentCommand,
   parseClientRelayCommand,
   parseConsultaCommand,
@@ -294,4 +295,10 @@ test("«ENVIAR AHORA» arriba del comando no impide leerlo", () => {
     stripSendNowLines("Hay que enviar ahora mismo"),
     "Hay que enviar ahora mismo",
   );
+});
+
+test("comandos de Noma: solo desde la fecha de activación", () => {
+  assert.equal(nomaCommandActive("2026-12-01T23:32:43.916Z"), true);
+  assert.equal(nomaCommandActive("2026-11-28T15:00:00.000Z"), false);
+  assert.equal(nomaCommandActive(null), false);
 });

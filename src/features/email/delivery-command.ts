@@ -397,3 +397,14 @@ export function stripSendNowLines(text: string | null | undefined) {
     .filter((line) => !/^\s*[*_]*\s*enviar\s+ahora\s*[*_.!:]*\s*$/i.test(line))
     .join("\n");
 }
+
+/**
+ * Desde cuándo valen los comandos publicados por la cuenta de Noma. Antes se
+ * ignoraban, y la reconciliación revisa comentarios antiguos: una entrega
+ * vieja de Noma no debe salirle al cliente con días de atraso.
+ */
+export const NOMA_COMMANDS_SINCE = "2026-12-01T23:00:00.000Z";
+
+export function nomaCommandActive(createdAt: string | null | undefined) {
+  return commentCommandActive(createdAt, NOMA_COMMANDS_SINCE);
+}

@@ -21,6 +21,7 @@ import {
 } from "@/features/asana/asana";
 import { foldName } from "@/features/asana/custom-fields";
 import { parseAreaContacts } from "./area-contacts";
+import { nomaCommandActive } from "./delivery-command";
 import { buildReplyStoryHtml } from "./asana-content";
 import {
   areaClientAndRequest,
@@ -133,6 +134,7 @@ export async function processAreaStory(
   // entrega): sale a nombre del responsable de la tarea. Sus comentarios
   // automáticos nunca empiezan con un comando, así que no hay loop.
   const byNoma = story.created_by.gid === botUserGid;
+  if (byNoma && !nomaCommandActive(story.created_at)) return "skipped_bot";
   const command = storyCommand(story);
   if (
     !command ||

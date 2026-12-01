@@ -49,6 +49,7 @@ import {
   parseClientRelayCommand,
   type ClientRelayCommand,
   commentCommandActive,
+  nomaCommandActive,
   parseCommentCommand,
   parseConsultaCommand,
   parseDeliveryCommand,
@@ -159,12 +160,16 @@ export function storyCommand(story: AsanaStory): Command | null {
 }
 
 /** Comandos que la cuenta de Noma puede publicar a nombre del equipo. */
-function acceptsNomaCommand(command: Command | null) {
+function acceptsNomaCommand(
+  command: Command | null,
+  createdAt: string | null | undefined,
+) {
+  if (command?.kind === "cliente") return true;
+  if (!nomaCommandActive(createdAt)) return false;
   return (
     command?.kind === "delivery" ||
     command?.kind === "consulta" ||
-    command?.kind === "comentario" ||
-    command?.kind === "cliente"
+    command?.kind === "comentario"
   );
 }
 
@@ -223,7 +228,9 @@ export async function processAsanaStory(
   // Sus comentarios automáticos nunca empiezan con un comando, así que no hay
   // loop. Lo demás que hace Noma (cambios de Estado) se ignora.
   const byNoma = story.created_by.gid === botUserGid;
-  if (byNoma && !acceptsNomaCommand(command)) return "skipped_bot";
+  if (byNoma && !acceptsNomaCommand(command, story.created_at)) {
+    return "skipped_bot";
+  }
   if (!command) return "skipped_not_delivery";
 
   const taskGid = story.target?.gid;
@@ -936,7 +943,8 @@ export async function reconcileAsanaDeliveries({
       if (
         settled.has(story.gid) ||
         !command ||
-        (story.created_by?.gid === botUserGid && !acceptsNomaCommand(command))
+        (story.created_by?.gid === botUserGid &&
+          !acceptsNomaCommand(command, story.created_at))
       ) {
         continue;
       }
