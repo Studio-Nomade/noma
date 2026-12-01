@@ -1,0 +1,1 @@
+ALTER TABLE "area_email_projects" ADD COLUMN "cc_emails" text[] DEFAULT '{}'::text[] NOT NULL;
