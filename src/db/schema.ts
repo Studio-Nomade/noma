@@ -2044,6 +2044,8 @@ export const areaEmailProjects = pgTable("area_email_projects", {
   areaCode: text("area_code").notNull(),
   /** Nombre del área para el pie del correo. */
   areaLabel: text("area_label").notNull(),
+  /** Copia fija en todo envío del área (p. ej. líder del área y dirección). */
+  ccEmails: text("cc_emails").array().default(sql`'{}'::text[]`).notNull(),
   /** active | paused */
   status: text("status").default("active").notNull(),
   ...timestamps,

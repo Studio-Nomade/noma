@@ -392,16 +392,19 @@ Los archivos están arriba nuevamente, con el logo corregido.
 
 En los proyectos generales de un área (cada tarea es un cliente o proyecto) no hay alias de cliente. `ENTREGA NN`, `CONSULTA` y `Comentario` salen **desde la cuenta de Google de quien comenta**.
 
-- **Activación:** tabla `area_email_projects`, con `asana_project_gid`, `area_code` (CE, WD, A&D, A&A, B&D), `area_label` y `status`. El dato real vive en noma-ops. Un proyecto con canal de correo (modelo A) no entra a este flujo.
+- **Activación:** tabla `area_email_projects`, con `asana_project_gid`, `area_code` (CE, WD, A&D, A&A, B&D), `area_label`, `cc_emails` (copia fija del área) y `status`. El dato real vive en noma-ops. Un proyecto con canal de correo (modelo A) no entra a este flujo.
 - **Destinatario:** el campo «Correo de contacto» de la tarea. Si es una subtarea, el de la subtarea o, si no tiene, el de la tarea principal. Sin contacto, Noma no envía y lo comenta en la tarea.
-- **Copia:** el responsable de la tarea principal, que es el encargado del cliente, y quien comenta cuando el correo sale por el respaldo.
+  - Acepta uno o varios contactos separados por coma, con nombre opcional: `Ana Pérez <ana@cliente.cl>, pedro@cliente.cl`.
+  - El primero va en Para y su nombre da el saludo («Hola Ana,»). El resto va en copia.
+- **Copia:** los demás contactos del cliente, la copia fija del área (`cc_emails`), el responsable de la tarea principal y quien comenta cuando el correo sale por el respaldo.
 - **Asunto:** `ÁREA - Cliente | Solicitud`.
   - Cliente es el campo «Cliente» o, si está vacío, lo que va antes de «|» en el nombre de la tarea.
   - Cada entrega lleva su propio asunto, `… - Entrega NN`.
   - Consultas y comentarios responden en el último hilo de la tarea (`Re: …`).
 - **Hilos:** `area_email_threads` guarda, por tarea principal, cada asunto con su casilla, `threadId`, último Message-ID y References. Así las respuestas quedan enlazadas aunque cambie quien envía.
 - **Remitente:** la casilla de la persona, por `user_integrations` y su scope `gmail.send`. La casilla de solicitudes (operations@) va en copia y en `Reply-To` junto a la persona, para que la respuesta del cliente también le llegue a Noma aunque no responda a todos. La entrega 6 la procesa desde ahí. El correo de la persona se resuelve con `people_identities` o la API de Asana.
-- **Respaldo:** sale desde la casilla de solicitudes (operations@), con copia a quien comentó y su nombre en el remitente, en estos casos:
+- **Firma:** el nombre de la ficha en Equipo de Noma (`team_members`, por correo y activa); si no hay ficha, el nombre de Asana.
+- **Respaldo:** sale desde la casilla de solicitudes (operations@), con copia a quien comentó, su nombre en el remitente y `Reply-To` a esa persona y a la casilla, en estos casos:
   - la persona no tiene Google conectado;
   - Gmail rechaza el envío con un 4xx o un token inválido.
 
