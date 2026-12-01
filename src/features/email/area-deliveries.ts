@@ -20,7 +20,7 @@ import {
   resolveBotUserGid,
 } from "@/features/asana/asana";
 import { foldName } from "@/features/asana/custom-fields";
-import { normalizeEmail } from "./addresses";
+import { parseAreaContacts } from "./area-contacts";
 import { buildReplyStoryHtml } from "./asana-content";
 import {
   areaClientAndRequest,
@@ -62,6 +62,7 @@ import {
   UserMailboxError,
   emailForAsanaUser,
   sendAsStudioUser,
+  studioDisplayName,
   studioSenderFor,
 } from "./user-mailbox";
 
@@ -112,10 +113,6 @@ function fieldText(task: TaskForThread | null, name: string) {
   return field?.display_value?.trim() || null;
 }
 
-function validEmail(value: string | null) {
-  const email = value ? normalizeEmail(value) : "";
-  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ? email : null;
-}
 
 export async function processAreaStory(
   storyGid: string,
@@ -201,9 +198,14 @@ export async function processAreaStory(
     return "rejected" as const;
   };
 
-  const contact =
-    validEmail(fieldText(commented, CONTACT_FIELD)) ??
-    validEmail(fieldText(root, CONTACT_FIELD));
+  // «Correo de contacto»: uno o varios («Nombre <correo>»). El primero va en
+  // Para y da el saludo; el resto, en copia. La subtarea manda sobre la tarea.
+  const fromCommented = parseAreaContacts(fieldText(commented, CONTACT_FIELD));
+  const contacts = fromCommented.length
+    ? fromCommented
+    : parseAreaContacts(fieldText(root, CONTACT_FIELD));
+  const contact = contacts[0]?.email ?? null;
+  const contactCc = contacts.slice(1).map((item) => item.email);
   if (!contact) {
     return reject(
       "Sin «Correo de contacto».",
@@ -302,7 +304,11 @@ export async function processAreaStory(
 
   // Quién envía: la cuenta de Google de quien comenta, si está conectada.
   const commenterEmail = await emailForAsanaUser(story.created_by.gid);
-  const commenterName = story.created_by.name?.trim() || null;
+  // Firma con el nombre del equipo en Noma (no el de Asana, que puede ser
+  // un apodo); si no está, el de Asana.
+  const commenterName =
+    (await studioDisplayName(commenterEmail)) ??
+    (story.created_by.name?.trim() || null);
   const sender = await studioSenderFor(commenterEmail);
   const operations = requestsMailbox();
 
@@ -330,7 +336,7 @@ export async function processAreaStory(
     folio: client ? `${project.areaCode} · ${client}` : project.areaCode,
     clientName: client ?? project.areaLabel,
     title: request,
-    requesterName: null,
+    requesterName: contacts[0]?.name ?? null,
     signatureName: commenterName,
     threadNote:
       "Responde este correo para todo lo relacionado con esta solicitud: así queda registrado en nuestro equipo.",
@@ -461,6 +467,9 @@ export async function processAreaStory(
       studioDomain: studioDomain(),
       exclude: [contact, from.email],
     });
+    for (const email of contactCc) {
+      if (!cc.includes(email) && email !== from.email) cc.unshift(email);
+    }
     if (operations && !cc.includes(operations) && operations !== from.email) {
       cc.push(operations);
     }
@@ -508,6 +517,9 @@ export async function processAreaStory(
       studioDomain: studioDomain(),
       exclude: [contact, operations],
     });
+    for (const email of contactCc) {
+      if (!cc.includes(email) && email !== operations) cc.unshift(email);
+    }
     const headers = threadHeaders(operations);
     const out = renderFor(operations);
     const result = await sendReply({
@@ -520,6 +532,12 @@ export async function processAreaStory(
       },
       to: [contact],
       cc,
+      // La respuesta del cliente va a quien entregó y a Noma.
+      replyTo:
+        commenterEmail &&
+        commenterEmail.toLowerCase().endsWith(`@${studioDomain()}`)
+          ? `${commenterEmail}, ${operations}`
+          : null,
       subject,
       html: out.html,
       text: out.text,
