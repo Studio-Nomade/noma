@@ -317,6 +317,8 @@ export type SendReplyInput = {
   inReplyTo: string | null;
   references: string[];
   attachments?: OutgoingAttachment[];
+  /** «Responder a»; por defecto, la misma casilla que envía. */
+  replyTo?: string | null;
 };
 
 /**
@@ -336,7 +338,7 @@ export async function sendReply(input: SendReplyInput): Promise<{
     from: input.from,
     to: input.to,
     cc: input.cc,
-    replyTo: input.from.email,
+    replyTo: input.replyTo || input.from.email,
     subject: input.subject,
     html: input.html,
     text: input.text,
