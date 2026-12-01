@@ -1,8 +1,12 @@
 import "server-only";
 
-import { eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { peopleIdentities, userIntegrations } from "@/db/schema";
+import {
+  peopleIdentities,
+  teamMembers,
+  userIntegrations,
+} from "@/db/schema";
 import { getUserEmail } from "@/features/asana/asana";
 import { getGoogleAccessToken } from "@/features/google/auth";
 import { normalizeEmail } from "./addresses";
@@ -37,6 +41,25 @@ export async function emailForAsanaUser(asanaUserGid: string) {
   if (identity?.email) return normalizeEmail(identity.email);
   const email = await getUserEmail(asanaUserGid).catch(() => null);
   return email ? normalizeEmail(email) : null;
+}
+
+/**
+ * Nombre con que firma una persona del estudio: el de su ficha en Equipo
+ * (Noma), que es el completo; null si no tiene ficha activa.
+ */
+export async function studioDisplayName(email: string | null) {
+  if (!email) return null;
+  const [row] = await db
+    .select({ name: teamMembers.name })
+    .from(teamMembers)
+    .where(
+      and(
+        sql`lower(${teamMembers.email}) = ${normalizeEmail(email)}`,
+        eq(teamMembers.status, "Activo"),
+      ),
+    )
+    .limit(1);
+  return row?.name?.trim() || null;
 }
 
 /** Cuenta de Google conectada en Noma para ese correo (null: no hay). */
