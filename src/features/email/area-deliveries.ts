@@ -701,16 +701,22 @@ export async function flushScheduledAreaSends({
 export async function areaThreadByMessageIds(ids: string[]) {
   const wanted = [...new Set(ids.filter(Boolean))].slice(0, 30);
   if (!wanted.length) return null;
+  // Drizzle expande un arreglo interpolado como lista de parámetros
+  // (($1, $2)), no como text[]: la lista va explícita con IN.
+  const list = sql.join(
+    wanted.map((id) => sql`${id}`),
+    sql`, `,
+  );
   const [row] = await db
     .select()
     .from(areaEmailThreads)
     .where(
       sql`exists (
         select 1 from jsonb_array_elements(${areaEmailThreads.threads}) item
-        where item->>'lastMessageId' = any(${wanted}::text[])
+        where item->>'lastMessageId' in (${list})
            or exists (
              select 1 from jsonb_array_elements_text(item->'references') ref
-             where ref = any(${wanted}::text[])
+             where ref in (${list})
            )
       )`,
     )
