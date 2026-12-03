@@ -106,6 +106,7 @@ async function meetingContext(meeting: MeetingRow) {
       id: devPrograms.id,
       name: devPrograms.name,
       projectId: devPrograms.projectId,
+      asanaProjectGid: devPrograms.asanaProjectGid,
       clientName: clients.companyName,
     })
     .from(devPrograms)
@@ -441,6 +442,10 @@ export async function summarizeMeeting(
         .join("\n"),
     },
     await programSlackWebhookEnv(meeting.programId),
+    // Canal vinculado al proyecto de Asana del programa (asana_slack_links),
+    // publicado por el bot. El webhook queda solo de respaldo: el operativo
+    // general apunta a otro cliente.
+    program?.asanaProjectGid ? { projectGid: program.asanaProjectGid } : null,
   );
 
   return {
