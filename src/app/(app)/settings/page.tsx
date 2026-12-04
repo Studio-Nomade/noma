@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { Mail, MessageSquare, Settings } from "lucide-react";
+import { Mail, MessageSquare, MessageSquareText, Settings } from "lucide-react";
 import { PageHeader } from "@/components/shared/page-header";
 import { EmptyState } from "@/components/shared/empty-state";
 
@@ -11,6 +11,12 @@ const SECTIONS = [
     icon: MessageSquare,
     title: "Avisos de Slack",
     description: "Proyecto de Asana ↔ canal de Slack y qué avisa el bot Noma.",
+  },
+  {
+    href: "/settings/slack-dm",
+    icon: MessageSquareText,
+    title: "Mensajes directos de Noma",
+    description: "Escribe por DM de Slack a personas del equipo como el bot Noma.",
   },
   {
     href: "/settings/email-templates",

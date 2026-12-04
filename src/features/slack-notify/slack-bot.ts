@@ -78,6 +78,64 @@ export async function postBotMessage(input: {
   return { ts: result.ts, channel: result.channel ?? input.channel };
 }
 
+/**
+ * Mensaje directo como el bot Noma a una persona (scope `im:write`): con el
+ * id de usuario como canal, Slack abre el DM si no existe.
+ */
+export async function postBotDirectMessage(input: {
+  userId: string;
+  text: string;
+}): Promise<{ ts: string; channel: string }> {
+  return postBotMessage({
+    channel: input.userId,
+    text: input.text,
+    mrkdwn: input.text,
+  });
+}
+
+export type SlackMember = { id: string; name: string; title: string | null };
+
+/** Personas del workspace (sin bots ni cuentas eliminadas), por nombre. */
+export async function listWorkspaceMembers(): Promise<SlackMember[]> {
+  const members: SlackMember[] = [];
+  let cursor = "";
+  for (let page = 0; page < 10; page++) {
+    const result = await slackApi<
+      SlackApiResponse & {
+        members?: {
+          id: string;
+          deleted?: boolean;
+          is_bot?: boolean;
+          is_app_user?: boolean;
+          real_name?: string;
+          name?: string;
+          profile?: {
+            real_name?: string;
+            display_name?: string;
+            title?: string;
+          };
+        }[];
+        response_metadata?: { next_cursor?: string };
+      }
+    >(
+      "users.list",
+      { limit: 200, ...(cursor ? { cursor } : {}) },
+      { form: true },
+    );
+    if (!result.ok) throw new Error(`Slack users.list: ${result.error}`);
+    for (const m of result.members ?? []) {
+      if (m.deleted || m.is_bot || m.is_app_user || m.id === "USLACKBOT")
+        continue;
+      const name =
+        m.profile?.real_name?.trim() || m.real_name?.trim() || m.name || m.id;
+      members.push({ id: m.id, name, title: m.profile?.title?.trim() || null });
+    }
+    cursor = result.response_metadata?.next_cursor ?? "";
+    if (!cursor) break;
+  }
+  return members.sort((a, b) => a.name.localeCompare(b.name, "es"));
+}
+
 /** Usuario de Slack por correo (null si no existe o falta el permiso). */
 export async function lookupSlackUserByEmail(
   email: string,
