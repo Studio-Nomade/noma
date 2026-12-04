@@ -82,3 +82,12 @@ Los avisos internos solo se publican en horario hábil: lunes a viernes de 9:00 
 - **Fuera de ese horario** el aviso queda en cola en su fila de `slack_notify_log` (`deliver_at` y `payload`, migración 0068) y no se publica.
 - **A las 08:55 del siguiente día hábil**, `flushPendingSlackNotices` publica un mensaje nuevo por tarea con todos sus eventos en orden y sin repetir líneas. Lo llaman el pg_cron de `scheduled-deliveries`, el cron `slack-notify` y cada webhook de Asana, a veces al mismo tiempo. Por eso cada pasada **reserva** las filas antes de publicar: `deliverAt` pasa a una concesión de 10 minutos y solo quien hace la reserva publica. Si la publicación falla, la fila vuelve a la cola. Antes del 27-11 no había reserva, y el mismo aviso salía varias veces.
 - **Qué cubre:** los avisos del módulo y los del flujo de solicitudes que van por el bot. La reconciliación del cron de un sábado también queda en cola.
+
+## Mensajes directos de Noma
+
+`/settings/slack-dm` (solo Dirección) envía un mensaje directo de Slack a una o
+varias personas del workspace, publicado por el bot Noma (`chat.postMessage`
+con el id de usuario como canal; requiere el scope `im:write`). Cada persona
+recibe su propio DM. La acción es `sendSlackDirectMessages` en
+`features/slack-notify/dm-actions.ts`; la lista de personas sale de
+`users.list` (sin bots ni cuentas eliminadas).
