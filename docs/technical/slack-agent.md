@@ -5,19 +5,23 @@ Código: `src/features/slack-agent/` · endpoint `POST /api/webhooks/slack/event
 
 ## Qué hace
 
-- **Mensaje directo con Noma** (solo `NOMA_SLACK_AGENT_EMAILS`, por defecto
-  sebastian@ y ana@): Claude con herramientas de **solo lectura**:
-  - `resumen_del_dia` (el mismo resumen de las 08:30),
-  - `agenda` (Google Calendar de quien pregunta),
-  - `tareas_asana` (tareas abiertas de los proyectos vinculados, por proyecto,
-    responsable o vencimiento),
-  - `por_cobrar` (facturas abiertas sin ceder ni anular),
-  - `buscar_cliente` y `solicitudes_recientes`.
+- **Mensaje directo con Noma**, con dos niveles (`slackAgentTier`):
+  - *Dirección* (`NOMA_SLACK_AGENT_EMAILS`, por defecto sebastian@ y ana@):
+    Claude con herramientas de solo lectura: `resumen_del_dia`, `agenda`,
+    `por_cobrar` (requieren sesión en Noma), más las del equipo.
+  - *Equipo*: cualquier persona activa en `team_members` con correo del
+    dominio (`NOMA_STUDIO_DOMAIN`, por defecto studionomade.cl), haya entrado
+    o no a Noma. Herramientas: `tareas_asana`, `buscar_cliente`,
+    `solicitudes_recientes`, `como_se_hace` (guía de procedimientos de
+    `guide.ts`: entregas, horario y ENVIAR AHORA, Correo de contacto, folios,
+    respuestas del cliente, qué necesita aprobación) y `derivar_a_direccion`
+    (manda por DM a Dirección el resumen de lo que pide la persona; Noma no
+    ejecuta nada por su cuenta).
+  - Cualquier otra cuenta recibe un aviso.
 
   Responde en el mismo DM con el contexto de los últimos 12 mensajes. Crear
   tareas, reuniones o correos llega en la entrega 1B (aprobaciones con
-  botones). Cualquier otra persona recibe un aviso de que aún no está
-  habilitada.
+  botones).
 - **«[SOLICITUD]» en #general-finanzas** (`NOMA_SLACK_CFO_CHANNEL`): Claude
   extrae tipo, cliente-proyecto, descripción, monto, fecha requerida,
   comentarios y enlace, y crea la tarea en **CFO | Finanzas & Administración**

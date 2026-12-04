@@ -20,6 +20,12 @@ import { addDays, studioDay } from "@/features/assistant/config";
 import { listCalendarEvents } from "@/features/google/calendar";
 import { toNum } from "@/features/finance/helpers";
 import type { ClaudeTool } from "@/lib/ai/claude-tools";
+import {
+  lookupSlackUserByEmail,
+  postBotDirectMessage,
+} from "@/features/slack-notify/slack-bot";
+import { slackAgentEmails, type SlackAgentTier } from "./config";
+import { findGuideTopics } from "./guide";
 
 /**
  * Herramientas de solo lectura de Noma en Slack (entrega 1A). Ninguna escribe
@@ -37,58 +43,84 @@ function fold(s: string) {
     .replace(/\p{Diacritic}/gu, "");
 }
 
-export function slackAgentTools(user: BriefingUser): ClaudeTool[] {
+/** Persona que conversa: Dirección o Equipo; sin `id` cuando no entró a Noma. */
+export type SlackAgentUser = Omit<BriefingUser, "id"> & {
+  id: string | null;
+  tier: SlackAgentTier;
+};
+
+/**
+ * Herramientas según el nivel. Equipo: tareas, solicitudes, clientes, la guía
+ * de procedimientos y derivar a Dirección. Dirección: además resumen, agenda y
+ * por cobrar.
+ */
+export function slackAgentTools(user: SlackAgentUser): ClaudeTool[] {
+  const direccion = user.tier === "direccion" && user.id;
+  const personal = direccion
+    ? personalTools({
+        id: user.id as string,
+        email: user.email,
+        name: user.name,
+      })
+    : [];
+  return [...personal, ...sharedTools(user)];
+}
+
+function sharedTools(user: SlackAgentUser): ClaudeTool[] {
   return [
     {
-      name: "resumen_del_dia",
+      name: "como_se_hace",
       description:
-        "Resumen de hoy de la persona que conversa: prioridades, reuniones y conteos de Asana, correo y Slack (el mismo resumen de las 08:30 en Noma).",
-      input_schema: { type: "object", properties: {} },
-      run: async () => {
-        const b = await getTodayBriefing(user);
-        return {
-          dia: b.day,
-          titular: b.headline,
-          prioridades: b.priorities.map((p) => ({
-            titulo: p.title,
-            por_que: p.why,
-            link: p.url,
-          })),
-          reuniones: b.meetings.map((m) => ({
-            titulo: m.title,
-            inicio: m.startsAt,
-            meet: m.meetLink,
-          })),
-          conteos: b.counts,
-        };
-      },
-    },
-    {
-      name: "agenda",
-      description:
-        "Reuniones del Google Calendar de la persona que conversa entre dos fechas (YYYY-MM-DD, zona Santiago). Por defecto, hoy y mañana.",
+        "Guía de procedimientos del estudio: cómo enviar una entrega, consultas y comentarios al cliente, horario de envío y ENVIAR AHORA, Correo de contacto y copias, folios, respuestas del cliente, qué necesita aprobación. Úsala ante cualquier duda de «cómo se hace».",
       input_schema: {
         type: "object",
         properties: {
-          desde: { type: "string", description: "YYYY-MM-DD" },
-          hasta: { type: "string", description: "YYYY-MM-DD (incluido)" },
+          tema: {
+            type: "string",
+            description:
+              "Palabras de la duda, p. ej. «entrega canva» o «horario»",
+          },
         },
       },
+      run: async (input) =>
+        findGuideTopics(str(input.tema)).map((t) => ({
+          tema: t.title,
+          guia: t.body,
+        })),
+    },
+    {
+      name: "derivar_a_direccion",
+      description:
+        "Deriva a Dirección (Sebastián y Ana) un pedido que supera lo que puedes resolver: acciones sobre clientes, otras áreas, finanzas, permisos o cualquier cosa que requiera aprobación. Manda un mensaje directo de Slack a Dirección con el resumen y quién lo pidió. Úsala solo cuando la persona confirme que quiere pedirlo.",
+      input_schema: {
+        type: "object",
+        properties: {
+          resumen: {
+            type: "string",
+            description:
+              "Qué pide la persona, con el contexto necesario para decidir (cliente, tarea, links, fecha).",
+          },
+          urgente: { type: "boolean" },
+        },
+        required: ["resumen"],
+      },
       run: async (input) => {
-        const desde = str(input.desde) ?? studioDay();
-        const hasta = str(input.hasta) ?? addDays(desde, 1);
-        const from = new Date(`${desde}T00:00:00-03:00`);
-        const to = new Date(`${addDays(hasta, 1)}T00:00:00-03:00`);
-        const res = await listCalendarEvents(user.id, from, to);
-        if (!res.connected) return { conectado: false, motivo: res.reason };
-        return res.events.slice(0, 40).map((e) => ({
-          titulo: e.summary,
-          inicio: e.startsAt,
-          fin: e.endsAt,
-          todo_el_dia: e.allDay,
-          asistentes: e.attendeeEmails.length,
-          meet: e.meetLink ?? null,
-        }));
+        const resumen = str(input.resumen);
+        if (!resumen) return { error: "Falta el resumen." };
+        const targets = slackAgentEmails().filter((e) => e !== user.email);
+        const sent: string[] = [];
+        for (const email of targets) {
+          const userId = await lookupSlackUserByEmail(email).catch(() => null);
+          if (!userId) continue;
+          await postBotDirectMessage({
+            userId,
+            text: `${input.urgente ? ":rotating_light: " : ""}*${user.name} pide por Slack:*\n${resumen}\n_Respóndele directo a ${user.name}; yo no puedo ejecutarlo sin tu ok._`,
+          });
+          sent.push(email.split("@")[0]);
+        }
+        return sent.length
+          ? { derivado_a: sent }
+          : { error: "No encontré a Dirección en Slack." };
       },
     },
     {
@@ -165,78 +197,6 @@ export function slackAgentTools(user: BriefingUser): ClaudeTool[] {
           String(a.vence ?? "9999").localeCompare(String(b.vence ?? "9999")),
         );
         return { total: out.length, tareas: out.slice(0, 60) };
-      },
-    },
-    {
-      name: "por_cobrar",
-      description:
-        "Facturas de venta abiertas (sin pagar, sin anular y sin ceder a factoring) con cliente, emisión, vencimiento, días de atraso y saldo, según Finanzas en Noma.",
-      input_schema: {
-        type: "object",
-        properties: {
-          cliente: {
-            type: "string",
-            description: "Parte del nombre del cliente",
-          },
-        },
-      },
-      run: async (input) => {
-        const cliente = str(input.cliente);
-        const rows = await db
-          .select({
-            folio: finDocuments.folio,
-            emision: finDocuments.fechaEmision,
-            vence: finDocuments.fechaVencimiento,
-            total: finDocuments.total,
-            conciliado: finDocuments.montoConciliado,
-            nombre: finContacts.name,
-          })
-          .from(finDocuments)
-          .leftJoin(finContacts, eq(finContacts.id, finDocuments.contactId))
-          .leftJoin(
-            cobranzaCases,
-            eq(cobranzaCases.documentId, finDocuments.id),
-          )
-          .where(
-            and(
-              eq(finDocuments.direction, "VENTA"),
-              eq(finDocuments.type, "FACTURA_VENTA"),
-              eq(finDocuments.recordStatus, "ACTIVO"),
-              inArray(finDocuments.status, ["EMITIDA", "VENCIDA", "PARCIAL"]),
-              isNull(cobranzaCases.factoringAt),
-              cliente ? ilike(finContacts.name, `%${cliente}%`) : undefined,
-            ),
-          );
-        const today = studioDay();
-        const facturas = rows
-          .map((r) => {
-            const saldo = toNum(r.total) - toNum(r.conciliado);
-            const venc = r.vence ? String(r.vence) : null;
-            const atraso = venc
-              ? Math.max(
-                  0,
-                  Math.round(
-                    (new Date(today).getTime() - new Date(venc).getTime()) /
-                      864e5,
-                  ),
-                )
-              : null;
-            return {
-              folio: r.folio,
-              cliente: r.nombre,
-              emision: String(r.emision),
-              vence: venc,
-              dias_atraso: atraso,
-              saldo,
-            };
-          })
-          .filter((f) => f.saldo > 0)
-          .sort((a, b) => a.emision.localeCompare(b.emision));
-        return {
-          total_clp: facturas.reduce((s, f) => s + f.saldo, 0),
-          cantidad: facturas.length,
-          facturas,
-        };
       },
     },
     {
@@ -324,6 +284,136 @@ export function slackAgentTools(user: BriefingUser): ClaudeTool[] {
           resumen: r.resumen?.slice(0, 200) ?? null,
           creada: r.creada?.toISOString(),
         }));
+      },
+    },
+  ];
+}
+
+/** Solo Dirección con sesión en Noma: datos personales y financieros. */
+function personalTools(user: BriefingUser): ClaudeTool[] {
+  return [
+    {
+      name: "resumen_del_dia",
+      description:
+        "Resumen de hoy de la persona que conversa: prioridades, reuniones y conteos de Asana, correo y Slack (el mismo resumen de las 08:30 en Noma).",
+      input_schema: { type: "object", properties: {} },
+      run: async () => {
+        const b = await getTodayBriefing(user);
+        return {
+          dia: b.day,
+          titular: b.headline,
+          prioridades: b.priorities.map((p) => ({
+            titulo: p.title,
+            por_que: p.why,
+            link: p.url,
+          })),
+          reuniones: b.meetings.map((m) => ({
+            titulo: m.title,
+            inicio: m.startsAt,
+            meet: m.meetLink,
+          })),
+          conteos: b.counts,
+        };
+      },
+    },
+    {
+      name: "agenda",
+      description:
+        "Reuniones del Google Calendar de la persona que conversa entre dos fechas (YYYY-MM-DD, zona Santiago). Por defecto, hoy y mañana.",
+      input_schema: {
+        type: "object",
+        properties: {
+          desde: { type: "string", description: "YYYY-MM-DD" },
+          hasta: { type: "string", description: "YYYY-MM-DD (incluido)" },
+        },
+      },
+      run: async (input) => {
+        const desde = str(input.desde) ?? studioDay();
+        const hasta = str(input.hasta) ?? addDays(desde, 1);
+        const from = new Date(`${desde}T00:00:00-03:00`);
+        const to = new Date(`${addDays(hasta, 1)}T00:00:00-03:00`);
+        const res = await listCalendarEvents(user.id, from, to);
+        if (!res.connected) return { conectado: false, motivo: res.reason };
+        return res.events.slice(0, 40).map((e) => ({
+          titulo: e.summary,
+          inicio: e.startsAt,
+          fin: e.endsAt,
+          todo_el_dia: e.allDay,
+          asistentes: e.attendeeEmails.length,
+          meet: e.meetLink ?? null,
+        }));
+      },
+    },
+    {
+      name: "por_cobrar",
+      description:
+        "Facturas de venta abiertas (sin pagar, sin anular y sin ceder a factoring) con cliente, emisión, vencimiento, días de atraso y saldo, según Finanzas en Noma.",
+      input_schema: {
+        type: "object",
+        properties: {
+          cliente: {
+            type: "string",
+            description: "Parte del nombre del cliente",
+          },
+        },
+      },
+      run: async (input) => {
+        const cliente = str(input.cliente);
+        const rows = await db
+          .select({
+            folio: finDocuments.folio,
+            emision: finDocuments.fechaEmision,
+            vence: finDocuments.fechaVencimiento,
+            total: finDocuments.total,
+            conciliado: finDocuments.montoConciliado,
+            nombre: finContacts.name,
+          })
+          .from(finDocuments)
+          .leftJoin(finContacts, eq(finContacts.id, finDocuments.contactId))
+          .leftJoin(
+            cobranzaCases,
+            eq(cobranzaCases.documentId, finDocuments.id),
+          )
+          .where(
+            and(
+              eq(finDocuments.direction, "VENTA"),
+              eq(finDocuments.type, "FACTURA_VENTA"),
+              eq(finDocuments.recordStatus, "ACTIVO"),
+              inArray(finDocuments.status, ["EMITIDA", "VENCIDA", "PARCIAL"]),
+              isNull(cobranzaCases.factoringAt),
+              cliente ? ilike(finContacts.name, `%${cliente}%`) : undefined,
+            ),
+          );
+        const today = studioDay();
+        const facturas = rows
+          .map((r) => {
+            const saldo = toNum(r.total) - toNum(r.conciliado);
+            const venc = r.vence ? String(r.vence) : null;
+            const atraso = venc
+              ? Math.max(
+                  0,
+                  Math.round(
+                    (new Date(today).getTime() - new Date(venc).getTime()) /
+                      864e5,
+                  ),
+                )
+              : null;
+            return {
+              folio: r.folio,
+              cliente: r.nombre,
+              emision: String(r.emision),
+              vence: venc,
+              dias_atraso: atraso,
+              saldo,
+            };
+          })
+          .filter((f) => f.saldo > 0)
+          .sort((a, b) => a.emision.localeCompare(b.emision));
+        return {
+          total_clp: facturas.reduce((s, f) => s + f.saldo, 0),
+          cantidad: facturas.length,
+          facturas,
+        };
       },
     },
   ];
