@@ -4,7 +4,7 @@
  */
 type Env = Record<string, string | undefined>;
 
-/** Quiénes pueden conversar con Noma (por ahora Sebastián y Ana). */
+/** Dirección: conversa con todo y aprueba lo que el equipo deriva. */
 export function slackAgentEmails(env: Env = process.env): string[] {
   const raw =
     env.NOMA_SLACK_AGENT_EMAILS ??
@@ -13,6 +13,24 @@ export function slackAgentEmails(env: Env = process.env): string[] {
     .split(",")
     .map((e) => e.trim().toLowerCase())
     .filter(Boolean);
+}
+
+export type SlackAgentTier = "direccion" | "equipo";
+
+/**
+ * Nivel de acceso de quien escribe: Dirección (lista de arriba) o Equipo
+ * (persona activa del estudio con correo del dominio). Null: no conversa.
+ */
+export function slackAgentTier(
+  email: string,
+  isActiveMember: boolean,
+  env: Env = process.env,
+): SlackAgentTier | null {
+  const normalized = email.trim().toLowerCase();
+  if (slackAgentEmails(env).includes(normalized)) return "direccion";
+  const domain = (env.NOMA_STUDIO_DOMAIN ?? "studionomade.cl").toLowerCase();
+  if (isActiveMember && normalized.endsWith(`@${domain}`)) return "equipo";
+  return null;
 }
 
 /** Canal donde «[SOLICITUD]» crea una tarea en CFO (#general-finanzas). */

@@ -1,6 +1,6 @@
 import "server-only";
 
-import { eq, inArray } from "drizzle-orm";
+import { eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
 import { slackNotifyLog, teamMembers, userIntegrations } from "@/db/schema";
@@ -20,10 +20,11 @@ import {
   cfoRequestSection,
   cleanSlackText,
   isCfoRequest,
-  slackAgentEmails,
   slackAgentModel,
+  slackAgentTier,
+  type SlackAgentTier,
 } from "./config";
-import { slackAgentTools } from "./tools";
+import { slackAgentTools, type SlackAgentUser } from "./tools";
 import { handleMeetingsChannelMessage } from "@/features/meetings/flow";
 import { meetingsChannel } from "@/features/meetings/rules";
 import type { SlackFileInfo } from "@/features/slack-notify/slack-bot";
@@ -65,36 +66,56 @@ export function toSlackMrkdwn(text: string): string {
     .replace(/^#{1,6}\s+(.+)$/gm, "*$1*");
 }
 
-const SYSTEM = (
-  today: string,
-  name: string,
-) => `Eres Noma, el asistente digital de operaciones de Studio Nomade, un estudio de diseño y desarrollo en Chile. Conversas por mensaje directo de Slack con ${name}, dueña o dueño del estudio.
+const STYLE = `Cómo respondes:
+- En español de Chile, breve y concreto: primero la respuesta, después el detalle mínimo. Listas cortas cuando ayuden.
+- Formato de Slack: *negrita* con un asterisco, enlaces como <url|texto>. Sin tablas ni encabezados con #.
+- Usa las herramientas para cualquier dato del estudio (tareas, clientes, solicitudes, procedimientos). Nunca inventes cifras, fechas ni nombres.
+- Montos en pesos chilenos con punto de miles ($1.190.000).
+- Si alguien te cuenta que ya hizo algo (firmó, entregó, revisó), agradece en una línea; no hace falta más.`;
+
+const SYSTEM = (today: string, name: string, tier: SlackAgentTier) =>
+  tier === "direccion"
+    ? `Eres Noma, el asistente digital de operaciones de Studio Nomade, un estudio de diseño y desarrollo en Chile. Conversas por mensaje directo de Slack con ${name}, dueña o dueño del estudio.
 
 Hoy es ${today} (zona America/Santiago).
 
-Cómo respondes:
-- En español de Chile, breve y concreto: primero la respuesta, después el detalle mínimo. Listas cortas cuando ayuden.
-- Formato de Slack: *negrita* con un asterisco, enlaces como <url|texto>. Sin tablas ni encabezados con #.
-- Usa las herramientas para cualquier dato del estudio (tareas, agenda, cobranza, clientes, solicitudes). Nunca inventes cifras, fechas ni nombres.
-- Montos en pesos chilenos con punto de miles ($1.190.000).
-- Por ahora solo puedes consultar. Si te piden crear una tarea, agendar una reunión o enviar un correo, explica en una línea que esa acción llega con las aprobaciones en Slack y ofrece dejar el detalle listo para cuando esté.`;
+${STYLE}
+- Por ahora solo puedes consultar. Si te piden crear una tarea, agendar una reunión o enviar un correo, explica en una línea que esa acción llega con las aprobaciones en Slack y ofrece dejar el detalle listo para cuando esté.`
+    : `Eres Noma, el asistente digital de operaciones de Studio Nomade, un estudio de diseño y desarrollo en Chile. Conversas por mensaje directo de Slack con ${name}, parte del equipo del estudio.
 
-async function nomaUserFor(email: string) {
+Hoy es ${today} (zona America/Santiago).
+
+${STYLE}
+- Puedes consultar tareas de Asana, clientes y solicitudes, y explicar cómo se hacen las cosas en el estudio (entregas, consultas al cliente, horarios, folios). Para dudas de procedimiento, usa siempre la guía (como_se_hace) antes de responder.
+- No manejas finanzas, remuneraciones ni datos de otras personas: si te lo piden, dilo en una línea.
+- Si ${name} pide algo que tú no puedes hacer o que necesita una aprobación (crear tareas para otra área, escribirle a un cliente, permisos, pagos, cambios grandes), ofrece derivarlo a Dirección y, si confirma, usa derivar_a_direccion con un resumen completo. Dile a quién se lo mandaste.`;
+
+/**
+ * Quién conversa: nivel (Dirección / Equipo) y su sesión en Noma si la tiene.
+ * Una persona activa del estudio conversa aunque no haya entrado a Noma.
+ */
+async function nomaUserFor(email: string): Promise<SlackAgentUser | null> {
   const [row] = await db
     .select({ userId: userIntegrations.userId, email: userIntegrations.email })
     .from(userIntegrations)
     .where(eq(userIntegrations.email, email))
     .limit(1);
-  if (!row) return null;
   const [member] = await db
-    .select({ name: teamMembers.name })
+    .select({ name: teamMembers.name, status: teamMembers.status })
     .from(teamMembers)
-    .where(inArray(teamMembers.userId, [row.userId]))
+    .where(
+      row
+        ? inArray(teamMembers.userId, [row.userId])
+        : sql`lower(${teamMembers.email}) = ${email}`,
+    )
     .limit(1);
+  const tier = slackAgentTier(email, member?.status === "Activo");
+  if (!tier) return null;
   return {
-    id: row.userId,
+    id: row?.userId ?? null,
     email,
     name: member?.name.split(" ")[0] ?? email.split("@")[0],
+    tier,
   };
 }
 
@@ -113,17 +134,11 @@ export async function handleDirectMessage(
       threadTs: event.thread_ts ?? null,
     });
 
-  const email = await getSlackUserEmail(event.user);
-  if (!email || !slackAgentEmails().includes(email)) {
-    await reply(
-      "Por ahora solo converso con Sebastián y Ana. Pronto se suma el resto del equipo.",
-    );
-    return;
-  }
-  const user = await nomaUserFor(email);
+  const email = (await getSlackUserEmail(event.user))?.toLowerCase() ?? null;
+  const user = email ? await nomaUserFor(email) : null;
   if (!user) {
     await reply(
-      "Para ayudarte necesito que entres una vez a Noma con tu cuenta de Google (noma.studionomade.cl).",
+      "Hola. Por ahora converso solo con el equipo de Studio Nomade; tu cuenta no está en la lista. Si crees que debería, avísale a Sebastián.",
     );
     return;
   }
@@ -158,7 +173,7 @@ export async function handleDirectMessage(
     const { text } = await runClaudeWithTools({
       feature: "slack_agent_ops",
       model: slackAgentModel(),
-      system: SYSTEM(studioDay(), user.name),
+      system: SYSTEM(studioDay(), user.name, user.tier),
       messages: turns,
       tools: slackAgentTools(user),
       maxTokens: 1_500,
