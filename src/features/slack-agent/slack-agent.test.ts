@@ -1,7 +1,13 @@
 import { strict as assert } from "node:assert";
 import { createHmac } from "node:crypto";
 import { test } from "node:test";
-import { cleanSlackText, isCfoRequest, slackAgentEmails } from "./config";
+import {
+  cleanSlackText,
+  isCfoRequest,
+  slackAgentEmails,
+  slackAgentTier,
+} from "./config";
+import { GUIDE_TOPICS, findGuideTopics } from "./guide";
 import { verifySlackSignature } from "./signature";
 
 test("verifica la firma de Slack y rechaza las viejas", () => {
@@ -66,4 +72,22 @@ test("solicitud CFO, limpieza de texto y usuarios autorizados", () => {
     "sebastian@studionomade.cl",
     "ana@studionomade.cl",
   ]);
+});
+
+test("nivel de acceso: Dirección, Equipo activo, nadie más", () => {
+  const env = {
+    NOMA_SLACK_AGENT_EMAILS: "jefa@acme.cl",
+    NOMA_STUDIO_DOMAIN: "acme.cl",
+  };
+  assert.equal(slackAgentTier("Jefa@acme.cl", false, env), "direccion");
+  assert.equal(slackAgentTier("dis@acme.cl", true, env), "equipo");
+  assert.equal(slackAgentTier("dis@acme.cl", false, env), null);
+  assert.equal(slackAgentTier("ext@otro.cl", true, env), null);
+});
+
+test("guía de procedimientos: busca por tema y cae a todo", () => {
+  const entrega = findGuideTopics("cómo mando una entrega con canva");
+  assert.equal(entrega[0].id, "entrega");
+  assert.equal(findGuideTopics("zzz").length, GUIDE_TOPICS.length);
+  assert.equal(findGuideTopics(undefined).length, GUIDE_TOPICS.length);
 });
